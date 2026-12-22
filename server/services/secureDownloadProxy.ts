@@ -1,0 +1,435 @@
+import dns from 'node:dns/promises';
+import net from 'node:net';
+import { Readable } from 'node:stream';
+import type { Response } from 'express';
+
+const MAX_REDIRECTS = 5;
+const FETCH_TIMEOUT_MS = 25_000;
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function isPrivateOrBlockedIp(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::1' || lower === '::') return true;
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+      return true;
+    }
+    if (lower.startsWith('::ffff:')) {
+      const v4 = lower.slice(7);
+      if (net.isIP(v4) === 4) return isPrivateOrBlockedIp(v4);
+    }
+    return false;
+  }
+  return true;
+}
+
+export async function assertSafeDownloadUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('অবৈধ ডাউনলোড লিঙ্ক।');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('কেবল http/https ডাউনলোড লিঙ্ক সমর্থিত।');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('অনিরাপদ ডাউনলোড লিঙ্ক গ্রহণযোগ্য নয়।');
+  }
+  const hostname = parsed.hostname.toLowerCase().trim();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    throw new Error('অভ্যন্তরীণ ঠিকানা থেকে ডাউনলোড অনুমোদিত নয়।');
+  }
+  if (net.isIP(hostname) !== 0) {
+    if (isPrivateOrBlockedIp(hostname)) {
+      throw new Error('অনিরাপদ আইপি ঠিকানা থেকে ডাউনলোড অনুমোদিত নয়।');
+    }
+    return parsed;
+  }
+  let records: Array<{ address: string }>;
+  try {
+    records = await dns.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    throw new Error('সার্ভার ডাউনলোড হোস্ট খুঁজে পায়নি।');
+  }
+  if (!records.length || records.some((r) => isPrivateOrBlockedIp(r.address))) {
+    throw new Error('অনিরাপদ হোস্ট থেকে ডাউনলোড অনুমোদিত নয়।');
+  }
+  return parsed;
+}
+
+export function extractGoogleDriveFileId(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (
+      host !== 'drive.google.com' &&
+      host !== 'docs.google.com' &&
+      host !== 'drive.usercontent.google.com'
+    ) {
+      return null;
+    }
+    const pathMatch = u.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+    if (pathMatch) return pathMatch[1];
+    const qId = u.searchParams.get('id');
+    if (qId && /^[a-zA-Z0-9_-]{10,}$/.test(qId)) return qId;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeDirectDownloadUrl(rawUrl: string): {
+  url: string;
+  provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
+  gdriveId?: string;
+} {
+  const trimmed = rawUrl.trim();
+  const gdriveId = extractGoogleDriveFileId(trimmed);
+  if (gdriveId) {
+    return {
+      url: `https://drive.usercontent.google.com/download?id=${encodeURIComponent(gdriveId)}&export=download&confirm=t`,
+      provider: 'gdrive',
+      gdriveId,
+    };
+  }
+
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+
+    if (host === 'www.dropbox.com' || host === 'dropbox.com') {
+      u.hostname = 'www.dropbox.com';
+      u.searchParams.set('dl', '1');
+      return { url: u.toString(), provider: 'dropbox' };
+    }
+
+    if (host.includes('onedrive.live.com') || host === '1drv.ms') {
+      if (!u.searchParams.has('download')) {
+        u.searchParams.set('download', '1');
+      }
+      return { url: u.toString(), provider: 'onedrive' };
+    }
+
+    if (host === 'www.mediafire.com' || host === 'mediafire.com') {
+      return { url: u.toString(), provider: 'mediafire' };
+    }
+  } catch {
+    // Fall through
+  }
+
+  return { url: trimmed, provider: 'direct' };
+}
+
+async function fetchWithSafeRedirects(
+  startUrl: string,
+  extraHeaders: Record<string, string> = {}
+): Promise<{ response: globalThis.Response; finalUrl: string }> {
+  let currentUrl = startUrl;
+  let cookieJar = '';
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    await assertSafeDownloadUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+    let response: globalThis.Response;
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent': USER_AGENT,
+        Accept: '*/*',
+        ...extraHeaders,
+      };
+      if (cookieJar) {
+        headers['Cookie'] = cookieJar;
+      }
+      response = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const setCookies =
+      typeof (response.headers as any).getSetCookie === 'function'
+        ? ((response.headers as any).getSetCookie() as string[])
+        : [];
+    if (setCookies.length > 0) {
+      const pairs = setCookies.map((c) => c.split(';')[0]).filter(Boolean);
+      cookieJar = [cookieJar, ...pairs].filter(Boolean).join('; ');
+    }
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const loc = response.headers.get('location');
+      if (!loc) {
+        throw new Error('বাহ্যিক ডাউনলোড সার্ভার সঠিক ফাইল ঠিকানা দেয়নি।');
+      }
+      currentUrl = new URL(loc, currentUrl).toString();
+      await response.body?.cancel().catch(() => undefined);
+      continue;
+    }
+
+    return { response, finalUrl: currentUrl };
+  }
+
+  throw new Error('ডাউনলোড লিঙ্কে অতিরিক্ত রিডাইরেক্ট পাওয়া গেছে।');
+}
+
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function extractGdriveConfirmUrl(html: string, fallbackId: string): string | null {
+  const formMatch = html.match(/action="(https:\/\/drive\.usercontent\.google\.com\/download[^"]*)"/i);
+  if (formMatch) {
+    const base = new URL(decodeHtmlEntities(formMatch[1]));
+    const inputRegex = /<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = inputRegex.exec(html))) {
+      base.searchParams.set(decodeHtmlEntities(m[1]), decodeHtmlEntities(m[2]));
+    }
+    return base.toString();
+  }
+  const confirmMatch = html.match(/confirm=([0-9A-Za-z_-]+)/i);
+  const uuidMatch = html.match(/uuid=([0-9A-Za-z_-]+)/i);
+  if (confirmMatch) {
+    const u = new URL('https://drive.usercontent.google.com/download');
+    u.searchParams.set('id', fallbackId);
+    u.searchParams.set('export', 'download');
+    u.searchParams.set('confirm', confirmMatch[1]);
+    if (uuidMatch) u.searchParams.set('uuid', uuidMatch[1]);
+    return u.toString();
+  }
+  return null;
+}
+
+function extractMediaFireDirectUrl(html: string): string | null {
+  const match =
+    html.match(/id="downloadButton"[^>]*href="(https?:\/\/[^"]+)"/i) ||
+    html.match(/aria-label="Download file"[^>]*href="(https?:\/\/[^"]+)"/i) ||
+    html.match(/href="(https?:\/\/download\d*\.mediafire\.com\/[^"]+)"/i);
+  return match ? decodeHtmlEntities(match[1]) : null;
+}
+
+function sanitizeFileName(raw: string, fallbackTitle: string): string {
+  const cleaned = raw
+    .replace(/[\r\n\t\0"]/g, '')
+    .replace(/[\\/:*?<>|]/g, '_')
+    .trim();
+  if (cleaned) return cleaned.slice(0, 140);
+  const safeFallback = fallbackTitle
+    .replace(/[\r\n\t\0"\\/:*?<>|]/g, '_')
+    .trim()
+    .slice(0, 80);
+  return safeFallback ? `${safeFallback}.zip` : 'software-download.zip';
+}
+
+function extractFileNameFromResponse(
+  response: globalThis.Response,
+  finalUrl: string,
+  fallbackTitle: string
+): string {
+  const disp = response.headers.get('content-disposition') || '';
+  const utf8Match = disp.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (utf8Match) {
+    try {
+      return sanitizeFileName(decodeURIComponent(utf8Match[1].trim()), fallbackTitle);
+    } catch {
+      // Ignore decode error
+    }
+  }
+  const plainMatch = disp.match(/filename\s*=\s*"?([^";]+)"?/i);
+  if (plainMatch) {
+    return sanitizeFileName(plainMatch[1].trim(), fallbackTitle);
+  }
+  try {
+    const pathname = new URL(finalUrl).pathname;
+    const base = pathname.split('/').pop() || '';
+    if (base && /\.[a-zA-Z0-9]{2,6}$/.test(base) && !/^(download|uc|file)$/i.test(base)) {
+      return sanitizeFileName(decodeURIComponent(base), fallbackTitle);
+    }
+  } catch {
+    // Ignore URL parse error
+  }
+  return sanitizeFileName('', fallbackTitle);
+}
+
+export async function resolveUpstreamFileStream(
+  rawSourceUrl: string,
+  fallbackTitle: string
+): Promise<{
+  ok: true;
+  response: globalThis.Response;
+  fileName: string;
+  contentType: string;
+  contentLength: string | null;
+}> {
+  const normalized = normalizeDirectDownloadUrl(rawSourceUrl);
+  let { response, finalUrl } = await fetchWithSafeRedirects(normalized.url);
+
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(
+      `ফাইল হোস্টিং সার্ভার থেকে ফাইলটি পাওয়া যায়নি (Status: ${response.status})। অনুগ্রহ করে অ্যাডমিনকে লিংকটি যাচাই করতে বলুন।`
+    );
+  }
+
+  let contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+  // If Google Drive returns its large-file confirmation HTML page, follow the confirm form automatically
+  if (contentType.includes('text/html') && normalized.provider === 'gdrive' && normalized.gdriveId) {
+    const html = await response.text();
+    const confirmUrl = extractGdriveConfirmUrl(html, normalized.gdriveId);
+    if (confirmUrl) {
+      const retry = await fetchWithSafeRedirects(confirmUrl);
+      response = retry.response;
+      finalUrl = retry.finalUrl;
+      contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(
+          'Google Drive থেকে ফাইলটি ডাউনলোড করা যায়নি। অনুগ্রহ করে নিশ্চিত করুন ফাইলটি শেয়ারিংয়ে উন্মুক্ত আছে অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।'
+        );
+      }
+    }
+  }
+
+  // If MediaFire returns a download landing page, resolve its direct CDN URL automatically
+  if (contentType.includes('text/html') && normalized.provider === 'mediafire') {
+    const html = await response.text();
+    const directUrl = extractMediaFireDirectUrl(html);
+    if (directUrl) {
+      const retry = await fetchWithSafeRedirects(directUrl);
+      response = retry.response;
+      finalUrl = retry.finalUrl;
+      contentType = (response.headers.get('content-type') || '').toLowerCase();
+    }
+  }
+
+  // Never serve an HTML login/CAPTCHA page as a fake downloaded software file!
+  if (contentType.includes('text/html')) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(
+      'এই বাহ্যিক ওয়েবসাইটটি সরাসরি সার্ভার ডাউনলোড অনুমতি দেয় না (লগইন বা ক্যাপচা পেজ দেখিয়েছে)। অনুগ্রহ করে অ্যাডমিন প্যানেলে সরাসরি ফাইল লিংক, Google Drive, Dropbox বা GitHub Release লিংক যুক্ত করুন।'
+    );
+  }
+
+  const fileName = extractFileNameFromResponse(response, finalUrl, fallbackTitle);
+  const safeContentType =
+    response.headers.get('content-type') && !contentType.includes('text/html')
+      ? response.headers.get('content-type')!
+      : 'application/octet-stream';
+
+  return {
+    ok: true,
+    response,
+    fileName,
+    contentType: safeContentType,
+    contentLength: response.headers.get('content-length'),
+  };
+}
+
+export async function pipeUpstreamDownloadToResponse(
+  res: Response,
+  rawSourceUrl: string,
+  fallbackTitle: string
+): Promise<void> {
+  const resolved = await resolveUpstreamFileStream(rawSourceUrl, fallbackTitle);
+  const asciiName = resolved.fileName.replace(/[^\x20-\x7E]/g, '_') || 'software-download.zip';
+  const encodedName = encodeURIComponent(resolved.fileName);
+
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedName}`
+  );
+  res.setHeader('Content-Type', resolved.contentType);
+  if (resolved.contentLength) {
+    res.setHeader('Content-Length', resolved.contentLength);
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+
+  const body = resolved.response.body;
+  if (!body) {
+    res.end();
+    return;
+  }
+
+  const nodeStream = Readable.fromWeb(body as any);
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      nodeStream.destroy();
+    };
+    res.on('close', cleanup);
+    nodeStream.on('error', (err) => {
+      res.off('close', cleanup);
+      reject(err);
+    });
+    nodeStream.on('end', () => {
+      res.off('close', cleanup);
+      resolve();
+    });
+    nodeStream.pipe(res);
+  });
+}
+
+export function renderDownloadErrorHtml(title: string, message: string): string {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  return `<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${esc(title)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b0f17; color: #f1f5f9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
+    .card { max-width: 460px; background: #111827; border: 1px solid #334155; border-radius: 16px; padding: 24px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+    h1 { font-size: 18px; margin: 0 0 10px; color: #fca5a5; }
+    p { font-size: 14px; line-height: 1.65; color: #cbd5e1; margin: 0 0 18px; }
+    a { display: inline-block; background: #0f766e; color: #fff; text-decoration: none; font-size: 13px; font-weight: 600; padding: 10px 18px; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${esc(title)}</h1>
+    <p>${esc(message)}</p>
+    <a href="/">ড্যাশবোর্ডে ফিরে যান</a>
+  </div>
+</body>
+</html>`;
+}

@@ -1,0 +1,232 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", "Noto Sans Bengali", system-ui, sans-serif;
+    --font-sans: "DM Sans", "Noto Sans Bengali", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark textarea:-webkit-autofill,
+  .dark textarea:-webkit-autofill:focus,
+  .dark select:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px #0f172a inset !important;
+    -webkit-text-fill-color: #f1f5f9 !important;
+    caret-color: #f1f5f9;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, kbd, samp, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Markdown prose styles for assistant responses */
+.hb-prose {
+  font-size: 0.96875rem;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.hb-prose > *:first-child {
+  margin-top: 0;
+}
+
+.hb-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.hb-prose p {
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.hb-prose h1,
+.hb-prose h2,
+.hb-prose h3,
+.hb-prose h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1.35rem;
+  margin-bottom: 0.6rem;
+}
+
+.hb-prose h1 { font-size: 1.35rem; }
+.hb-prose h2 { font-size: 1.18rem; }
+.hb-prose h3 { font-size: 1.05rem; }
+
+.hb-prose ul,
+.hb-prose ol {
+  margin-top: 0.65rem;
+  margin-bottom: 0.75rem;
+  padding-left: 1.4rem;
+}
+
+.hb-prose ul { list-style-type: disc; }
+.hb-prose ol { list-style-type: decimal; }
+
+.hb-prose li {
+  margin-top: 0.3rem;
+  margin-bottom: 0.3rem;
+}
+
+.hb-prose blockquote {
+  margin: 0.85rem 0;
+  padding: 0.65rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.dark .hb-prose blockquote {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.hb-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.875rem;
+}
+
+.hb-prose th,
+.hb-prose td {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  text-align: left;
+}
+
+.dark .hb-prose th,
+.dark .hb-prose td {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.hb-prose th {
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.dark .hb-prose th {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.hb-prose a {
+  color: #0f766e;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dark .hb-prose a {
+  color: #2dd4bf;
+}
+
+.hb-prose hr {
+  margin: 1.25rem 0;
+  border: 0;
+  border-top: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.dark .hb-prose hr {
+  border-top-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* Smooth, accessible Admin Panel button animations (150ms–220ms) */
+.hb-btn-anim {
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    opacity 150ms ease;
+  will-change: transform;
+}
+
+.hb-btn-anim .hb-btn-icon {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) {
+  .hb-btn-anim:not(:disabled):hover {
+    transform: translateY(-1px) scale(1.02);
+    box-shadow: 0 4px 12px -3px rgba(15, 23, 42, 0.2);
+  }
+
+  .dark .hb-btn-anim:not(:disabled):hover {
+    box-shadow: 0 4px 14px -3px rgba(0, 0, 0, 0.45);
+  }
+
+  .hb-btn-anim:not(:disabled):hover .hb-btn-icon {
+    transform: translateY(-1px) scale(1.06);
+  }
+}
+
+.hb-btn-anim:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.hb-btn-active-glow {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hb-btn-anim,
+  .hb-btn-anim .hb-btn-icon {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+
+  .hb-btn-anim:not(:disabled):hover,
+  .hb-btn-anim:not(:disabled):active,
+  .hb-btn-anim:not(:disabled):hover .hb-btn-icon {
+    transform: none !important;
+  }
+}
+

@@ -1,0 +1,6 @@
+{
+  "name": "Haidar Bhai 1 Digital Network AI Engine",
+  "description": "Bilingual Bengali and English conversational AI assistant for Haidar Bhai 1 Digital Network with persistent sessions, verified company knowledge grounding, and modular administration.",
+  "requestFramePermissions": ["microphone", "camera", "display-capture"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
