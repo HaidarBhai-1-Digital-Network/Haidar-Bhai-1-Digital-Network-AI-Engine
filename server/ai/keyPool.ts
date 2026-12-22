@@ -16,6 +16,7 @@ export interface ExecutionKeyCandidate {
   provider: ApiKeyProvider;
   apiKey: string;
   inCooldown: boolean;
+  isIdleCommunity?: boolean;
 }
 
 export function buildStudentOwnerKey(ownerType?: OwnerType, ownerId?: string): string | undefined {
@@ -120,13 +121,18 @@ export function resolveExecutionCandidates(options?: {
     ? options.preferredProviders
     : ['gemini', 'groq'];
 
-  // Defense-in-depth: strictly allow only THIS user's personal keys, plus shared admin keys ONLY if Paid/Staff
+  // Defense-in-depth:
+  // - Always allow THIS user's personal keys first
+  // - Admin Panel & Server Env keys ONLY for Paid Students / Staff / Admins
+  // - Idle 12h+ Free Student keys available as anonymous community fallback for everyone
   const dbCandidates = storage
     .listCandidateApiKeys({
       studentOwnerKey,
       includeAdminPool: allowSharedFallback,
+      includeIdleCommunityPool: true,
     })
     .filter((c) => {
+      if (c.isIdleCommunity) return c.scope === 'student';
       if (c.scope === 'student') {
         return Boolean(studentOwnerKey && c.ownerKey === studentOwnerKey);
       }
@@ -137,17 +143,24 @@ export function resolveExecutionCandidates(options?: {
   const envGroq = allowSharedFallback ? process.env.GROQ_API_KEY?.trim() || '' : '';
 
   const nonErroredStudent = dbCandidates.filter(
-    (c) => c.scope === 'student' && c.status !== 'error'
+    (c) => !c.isIdleCommunity && c.scope === 'student' && c.status !== 'error'
   );
   const nonErroredAdmin = allowSharedFallback
-    ? dbCandidates.filter((c) => c.scope === 'admin' && c.status !== 'error')
+    ? dbCandidates.filter((c) => !c.isIdleCommunity && c.scope === 'admin' && c.status !== 'error')
     : [];
+  const nonErroredIdleCommunity = dbCandidates.filter(
+    (c) => c.isIdleCommunity && c.scope === 'student' && c.status !== 'error'
+  );
+
   const erroredStudent = dbCandidates.filter(
-    (c) => c.scope === 'student' && c.status === 'error'
+    (c) => !c.isIdleCommunity && c.scope === 'student' && c.status === 'error'
   );
   const erroredAdmin = allowSharedFallback
-    ? dbCandidates.filter((c) => c.scope === 'admin' && c.status === 'error')
+    ? dbCandidates.filter((c) => !c.isIdleCommunity && c.scope === 'admin' && c.status === 'error')
     : [];
+  const erroredIdleCommunity = dbCandidates.filter(
+    (c) => c.isIdleCommunity && c.scope === 'student' && c.status === 'error'
+  );
 
   const ordered: ExecutionKeyCandidate[] = [];
   const seen = new Set<string>();
@@ -159,7 +172,7 @@ export function resolveExecutionCandidates(options?: {
     ordered.push(candidate);
   };
 
-  // Pass 1A: THIS user's OWN active non-cooling personal keys first (consume user's own quota before shared fallback)
+  // Pass 1A: THIS user's OWN active non-cooling personal keys first
   for (const prov of providers) {
     for (const c of nonErroredStudent) {
       if (c.provider === prov && !c.inCooldown) {
@@ -171,12 +184,13 @@ export function resolveExecutionCandidates(options?: {
           provider: c.provider,
           apiKey: c.apiKey,
           inCooldown: false,
+          isIdleCommunity: false,
         });
       }
     }
   }
 
-  // Pass 1B: Shared Admin & Server Env fallback ONLY for Paid Students & Staff/Admins when personal keys are absent/exhausted
+  // Pass 1B: Paid Students & Staff/Admins fall back to Admin Panel & Server Env pool
   if (allowSharedFallback) {
     for (const prov of providers) {
       for (const c of nonErroredAdmin) {
@@ -189,6 +203,7 @@ export function resolveExecutionCandidates(options?: {
             provider: c.provider,
             apiKey: c.apiKey,
             inCooldown: false,
+            isIdleCommunity: false,
           });
         }
       }
@@ -199,6 +214,7 @@ export function resolveExecutionCandidates(options?: {
           provider: 'gemini',
           apiKey: envGemini,
           inCooldown: false,
+          isIdleCommunity: false,
         });
       }
       if (prov === 'groq' && envGroq) {
@@ -208,12 +224,33 @@ export function resolveExecutionCandidates(options?: {
           provider: 'groq',
           apiKey: envGroq,
           inCooldown: false,
+          isIdleCommunity: false,
         });
       }
     }
   }
 
-  // Pass 2A: This user's cooling personal keys as safety net
+  // Pass 1C: Idle 12h+ Free Student keys as anonymous community fallback
+  // (For Free students, this runs right after own keys and never touches Admin/Env pool;
+  //  for Paid/Staff/Admin, this is an extra safety net after Admin/Env pool.)
+  for (const prov of providers) {
+    for (const c of nonErroredIdleCommunity) {
+      if (c.provider === prov && !c.inCooldown) {
+        pushCandidate({
+          source: 'db',
+          slotId: c.id,
+          scope: 'student',
+          ownerKey: c.ownerKey,
+          provider: c.provider,
+          apiKey: c.apiKey,
+          inCooldown: false,
+          isIdleCommunity: true,
+        });
+      }
+    }
+  }
+
+  // Pass 2A: Own cooling personal keys
   for (const prov of providers) {
     for (const c of nonErroredStudent) {
       if (c.provider === prov && c.inCooldown) {
@@ -225,12 +262,13 @@ export function resolveExecutionCandidates(options?: {
           provider: c.provider,
           apiKey: c.apiKey,
           inCooldown: true,
+          isIdleCommunity: false,
         });
       }
     }
   }
 
-  // Pass 2B: Admin cooling keys as safety net (only if Paid Student / Staff)
+  // Pass 2B: Admin cooling keys (only if Paid Student / Staff)
   if (allowSharedFallback) {
     for (const prov of providers) {
       for (const c of nonErroredAdmin) {
@@ -243,15 +281,37 @@ export function resolveExecutionCandidates(options?: {
             provider: c.provider,
             apiKey: c.apiKey,
             inCooldown: true,
+            isIdleCommunity: false,
           });
         }
       }
     }
   }
 
-  // Pass 3: Previously errored keys only if nothing else exists (user's own first, then admin if allowed)
+  // Pass 2C: Idle 12h+ cooling keys
+  for (const prov of providers) {
+    for (const c of nonErroredIdleCommunity) {
+      if (c.provider === prov && c.inCooldown) {
+        pushCandidate({
+          source: 'db',
+          slotId: c.id,
+          scope: 'student',
+          ownerKey: c.ownerKey,
+          provider: c.provider,
+          apiKey: c.apiKey,
+          inCooldown: true,
+          isIdleCommunity: true,
+        });
+      }
+    }
+  }
+
+  // Pass 3: Previously errored keys only if nothing else exists
   if (ordered.length === 0) {
-    for (const c of [...erroredStudent, ...(allowSharedFallback ? erroredAdmin : [])]) {
+    const erroredList = allowSharedFallback
+      ? [...erroredStudent, ...erroredAdmin, ...erroredIdleCommunity]
+      : [...erroredStudent, ...erroredIdleCommunity];
+    for (const c of erroredList) {
       if (providers.includes(c.provider)) {
         pushCandidate({
           source: 'db',
@@ -261,6 +321,7 @@ export function resolveExecutionCandidates(options?: {
           provider: c.provider,
           apiKey: c.apiKey,
           inCooldown: false,
+          isIdleCommunity: c.isIdleCommunity,
         });
       }
     }
@@ -318,8 +379,22 @@ function buildGroqMessages(
     messages.push({ role: 'system', content: systemInstruction });
   }
 
+  // Keep only the most recent 2 user messages containing images so Groq vision payload limits are never exceeded
+  const imageMsgIndices: number[] = [];
+  history.forEach((msg, idx) => {
+    if (
+      msg.role === 'user' &&
+      Array.isArray(msg.attachments) &&
+      msg.attachments.some((a) => a.kind === 'image' && a.dataUrl.startsWith('data:image/'))
+    ) {
+      imageMsgIndices.push(idx);
+    }
+  });
+  const allowedImageMsgIndices = new Set(imageMsgIndices.slice(-2));
+
   let hasImages = false;
-  for (const msg of history) {
+  for (let msgIdx = 0; msgIdx < history.length; msgIdx++) {
+    const msg = history[msgIdx];
     if (msg.senderType === 'system') continue;
     const rawClean =
       msg.role === 'assistant' ? stripMarkers(msg.content) : msg.content.trim();
@@ -329,15 +404,20 @@ function buildGroqMessages(
         : rawClean;
 
     const images =
-      msg.role === 'user' && Array.isArray(msg.attachments)
-        ? msg.attachments.filter((a) => a.kind === 'image' && a.dataUrl.startsWith('data:image/'))
+      msg.role === 'user' &&
+      allowedImageMsgIndices.has(msgIdx) &&
+      Array.isArray(msg.attachments)
+        ? msg.attachments
+            .filter((a) => a.kind === 'image' && a.dataUrl.startsWith('data:image/'))
+            .slice(0, 3)
         : [];
 
     if (images.length > 0) {
       hasImages = true;
       const parts: OpenAiContentPart[] = [];
       for (const img of images) {
-        parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
+        const normalizedUrl = img.dataUrl.replace(/^data:image\/jpg;/i, 'data:image/jpeg;');
+        parts.push({ type: 'image_url', image_url: { url: normalizedUrl } });
       }
       parts.push({
         type: 'text',
@@ -370,8 +450,9 @@ export async function streamGroqChat(params: {
     params.stripMarkers
   );
 
+  // Never fall back to a text-only model when screenshots are attached
   const candidateModels = hasImages
-    ? ['meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.3-70b-versatile']
+    ? ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct']
     : ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 
   let lastErr: unknown = null;

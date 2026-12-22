@@ -24,6 +24,7 @@ import { ApiKeyVisualGuide } from './ApiKeyVisualGuide';
 interface ApiKeySlotsPanelProps {
   scope: ApiKeyScope;
   fullPage?: boolean;
+  isPaidOrStaff?: boolean;
   onClose?: () => void;
   onKeysChanged?: (snapshot: ApiKeyPoolSnapshot) => void;
 }
@@ -75,6 +76,7 @@ function getStatusBadge(slot: ApiKeySlotPublic): {
 export function ApiKeySlotsPanel({
   scope,
   fullPage = false,
+  isPaidOrStaff = false,
   onClose,
   onKeysChanged,
 }: ApiKeySlotsPanelProps) {
@@ -227,11 +229,18 @@ export function ApiKeySlotsPanel({
               <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                 {activeCount} Active
               </span>
+              {scope === 'student' && (snapshot?.summary?.communityIdleOperationalKeys ?? 0) > 0 && (
+                <span className="rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                  +{toBengaliDigits(snapshot?.summary?.communityIdleOperationalKeys ?? 0)} শেয়ার্ড পুল
+                </span>
+              )}
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {scope === 'student'
-                ? 'আপনার সংরক্ষিত প্রতিটি Key সম্পূর্ণ ব্যক্তিগত (শুধু আপনার অ্যাকাউন্ট ও কোটার জন্য ব্যবহৃত হবে—অন্য কোনো ইউজার এটি ব্যবহার করতে পারবেন না)। আপনার সব Key-এর কোটা শেষ হলে ওয়েবসাইট স্বয়ংক্রিয়ভাবে Admin Panel-এর ব্যাকআপ কোটা থেকে চলবে।'
-                : 'এই Key গুলো Admin Panel-এর কেন্দ্রীয় পুল হিসেবে কাজ করে—কোনো শিক্ষার্থীর ব্যক্তিগত API কোটা শেষ হয়ে গেলে ওয়েবসাইট স্বয়ংক্রিয়ভাবে এখান থেকেই নিরবচ্ছিন্নভাবে চলবে (Gemini ↔ Groq ফেইলওভারসহ)।'}
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              {scope === 'admin'
+                ? 'এই Key গুলো Admin Panel-এর কেন্দ্রীয় পুল হিসেবে কাজ করে—Verified Paid Student ও Staff-দের ব্যক্তিগত কোটা শেষ হলে স্বয়ংক্রিয়ভাবে এখান থেকে চলবে (Gemini ↔ Groq ফেইলওভারসহ)।'
+                : isPaidOrStaff
+                  ? 'Paid Student সুবিধা: প্রথমে আপনার নিজস্ব API Key কোটা ব্যবহৃত হবে; তা শেষ বা অনুপস্থিত হলে স্বয়ংক্রিয়ভাবে আমাদের ব্যাকআপ সার্ভার কোটা থেকে চলবে।'
+                  : 'Free Student নিয়ম: আপনি আপনার নিজস্ব API Key কোটা অনুযায়ী চ্যাট, ভয়েস ও ডিজাইন/ছবি তৈরি করতে পারবেন। আপনার Key শেষ হলে নতুন Key যুক্ত করে ব্যবহার চালিয়ে যেতে পারবেন।'}
             </p>
           </div>
         </div>
@@ -305,14 +314,27 @@ export function ApiKeySlotsPanel({
           </button>
         </div>
 
-        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-          {snapshot?.summary?.hasAdminPoolFallback
-            ? 'ব্যক্তিগত কোটা শেষ হলে Admin Panel ব্যাকআপ পুল স্বয়ংক্রিয়ভাবে সক্রিয় থাকবে'
-            : snapshot?.summary?.hasEnvGeminiFallback
-              ? 'সার্ভার ডিফল্ট কী সক্রিয় + কাস্টম স্লট সংযুক্ত'
-              : 'সংরক্ষিত কীগুলো এনক্রিপ্টেড/মাস্কড অবস্থায় সার্ভারে থাকে'}
+        <div className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+          {scope === 'admin'
+            ? 'এনক্রিপ্টেড/মাস্কড অবস্থায় সংরক্ষিত · Paid/Staff ব্যাকআপ পুল'
+            : isPaidOrStaff && snapshot?.summary?.hasAdminPoolFallback
+              ? 'ব্যক্তিগত কোটা শেষ হলে আমাদের ব্যাকআপ সার্ভার কোটা স্বয়ংক্রিয়ভাবে সক্রিয় থাকবে'
+              : (snapshot?.summary?.communityIdleOperationalKeys ?? 0) > 0
+                ? `নিজের কী অগ্রাধিকার পাবে · ব্যাকআপ শেয়ার্ড পুলে ${toBengaliDigits(snapshot?.summary?.communityIdleOperationalKeys ?? 0)}টি সক্রিয় কী`
+                : 'সংরক্ষিত কীগুলো এনক্রিপ্টেড/মাস্কড অবস্থায় সার্ভারে থাকে'}
         </div>
       </div>
+
+      {/* Transparent 12-Hour Idle Community Sharing Notice */}
+      {scope === 'student' && !isPaidOrStaff && (
+        <div className="flex items-start gap-2 border-b border-sky-200 bg-sky-50/85 px-4 py-2.5 text-[11px] leading-relaxed text-sky-950 dark:border-sky-900/60 dark:bg-sky-950/35 dark:text-sky-100">
+          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+          <p className="min-w-0">
+            <strong className="font-semibold">স্বচ্ছ কমিউনিটি শেয়ারিং নীতি:</strong> কোনো Free Student যদি যুক্ত করা API Key সহ একটানা{' '}
+            <strong className="font-semibold">১২ ঘণ্টা</strong> ওয়েবসাইট ভিজিট না করেন, তবে সেই সময়ে তাঁর অব্যবহৃত কোটা ওয়েবসাইটের সবার জন্য গোপনভাবে (কোনো নাম, ইমেইল বা API Key প্রকাশ না করেই) ব্যাকআপ হিসেবে ব্যবহৃত হতে পারবে। আপনি পুনরায় ভিজিট করলেই সাথে সাথে শেয়ারিং বন্ধ হয়ে আপনার Key আবার শুধু আপনার জন্যই সংরক্ষিত থাকবে।
+          </p>
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {(error || notice) && (
@@ -376,7 +398,7 @@ export function ApiKeySlotsPanel({
       )}
 
       {/* Slots Grid */}
-      <div className={fullPage ? 'p-4' : 'max-h-[420px] overflow-y-auto p-4'}>
+      <div className={fullPage ? 'p-3 sm:p-4' : 'max-h-[60dvh] overflow-y-auto p-3 sm:max-h-[440px] sm:p-4'}>
         {loading && !snapshot ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin text-teal-600" />

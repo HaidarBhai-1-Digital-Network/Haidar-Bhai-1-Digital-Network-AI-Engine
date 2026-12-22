@@ -1212,12 +1212,39 @@ export function useLiveSupportSession({
       }
 
       if (kind === 'screen') {
+        const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+        const isIOS = /iPhone|iPad|iPod/i.test(ua);
+        const isInApp = /FBAN|FBAV|Instagram|Messenger|Line\/|Twitter|WhatsApp|Snapchat/i.test(ua);
+        const isMobile = isIOS || /Android|Mobile/i.test(ua);
+
         if (name === 'AbortError') {
           setError('স্ক্রিন শেয়ার নির্বাচন বাতিল করা হয়েছে।');
+        } else if (name === 'NotSupportedError' || lowerMsg.includes('not supported')) {
+          if (isIOS) {
+            setError(
+              'iPhone/iPad ব্রাউজারে Apple সরাসরি স্ক্রিন শেয়ার অনুমোদন করে না। অনুগ্রহ করে কল চলাকালে "ফাইল/স্ক্রিনশট" পাঠান অথবা ব্যাক ক্যামেরা চালু করে স্ক্রিন দেখান।'
+            );
+          } else if (isInApp) {
+            setError(
+              'Messenger/Facebook/WhatsApp-এর ভেতরের ব্রাউজারে স্ক্রিন শেয়ার কাজ করে না। ডান উপরের মেনু (⋮) থেকে "Open in Chrome" চাপুন, তারপর আবার স্ক্রিন শেয়ার করুন।'
+            );
+          } else if (isMobile) {
+            setError(
+              'আপনার মোবাইলের এই ব্রাউজারে স্ক্রিন শেয়ার সাপোর্ট করে না। অনুগ্রহ করে Google Chrome ব্যবহার করুন, অথবা "ফাইল/স্ক্রিনশট" পাঠান বা ব্যাক ক্যামেরা চালু করে দেখান।'
+            );
+          } else {
+            setError(
+              'এই ব্রাউজারে স্ক্রিন শেয়ার সাপোর্ট করছে না। অনুগ্রহ করে Google Chrome বা Edge ব্যবহার করুন।'
+            );
+          }
         } else if (name === 'NotFoundError') {
           setError('শেয়ার করার মতো কোনো স্ক্রিন বা উইন্ডো পাওয়া যায়নি।');
         } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setError('অপারেটিং সিস্টেম স্ক্রিন ক্যাপচার শুরু করতে পারেনি। ব্রাউজার Screen Recording অনুমতি চেক করুন।');
+          setError(
+            isMobile
+              ? 'মোবাইল স্ক্রিন ক্যাপচার শুরু করতে পারেনি। ব্রাউজারটি রিস্টার্ট করুন অথবা স্ক্রিনশট/ব্যাক ক্যামেরা দিয়ে দেখান।'
+              : 'অপারেটিং সিস্টেম স্ক্রিন ক্যাপচার শুরু করতে পারেনি। ব্রাউজার Screen Recording অনুমতি চেক করুন।'
+          );
         } else if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
           if (inIframe) {
             setMediaPolicyBlocked(true);
@@ -1225,10 +1252,18 @@ export function useLiveSupportSession({
               `স্ক্রিন শেয়ার চালু করা যায়নি (${rawMsg || 'NotAllowedError'})। Embedded iframe থেকে স্ক্রিন শেয়ার ব্লক হতে পারে—নিচের "নতুন ট্যাবে খুলুন" বাটনে ক্লিক করে সরাসরি খুলুন।`
             );
           } else {
-            setError('স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি বা OS-এর Screen Recording পারমিশন বন্ধ আছে।');
+            setError(
+              isMobile
+                ? 'স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি। পপ-আপ এলে "Start now / Allow" চাপুন, অথবা স্ক্রিনশট/ব্যাক ক্যামেরা ব্যবহার করুন।'
+                : 'স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি বা OS-এর Screen Recording পারমিশন বন্ধ আছে।'
+            );
           }
         } else {
-          setError(`স্ক্রিন শেয়ার শুরু করা যায়নি (${name || 'Error'}: ${rawMsg || 'Unknown error'})।`);
+          setError(
+            isMobile
+              ? `মোবাইলে স্ক্রিন শেয়ার শুরু করা যায়নি (${name || 'Error'})। অনুগ্রহ করে Google Chrome-এ খুলুন অথবা স্ক্রিনশট/ব্যাক ক্যামেরা ব্যবহার করুন।`
+              : `স্ক্রিন শেয়ার শুরু করা যায়নি (${name || 'Error'}: ${rawMsg || 'Unknown error'})।`
+          );
         }
         return;
       }
@@ -1466,19 +1501,32 @@ export function useLiveSupportSession({
     }
 
     try {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+      const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(ua);
       let stream: MediaStream;
       try {
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            width: { ideal: 1920, max: 3840 },
-            height: { ideal: 1080, max: 2160 },
-            frameRate: { ideal: 30, max: 60 },
-          },
-          audio: false,
-          selfBrowserSurface: 'exclude',
-          surfaceSwitching: 'include',
-          preferCurrentTab: false,
-        } as DisplayMediaStreamOptions);
+        stream = await navigator.mediaDevices.getDisplayMedia(
+          isMobile
+            ? ({
+                video: {
+                  width: { ideal: 1280, max: 1920 },
+                  height: { ideal: 720, max: 1280 },
+                  frameRate: { ideal: 15, max: 30 },
+                },
+                audio: false,
+              } as DisplayMediaStreamOptions)
+            : ({
+                video: {
+                  width: { ideal: 1920, max: 3840 },
+                  height: { ideal: 1080, max: 2160 },
+                  frameRate: { ideal: 30, max: 60 },
+                },
+                audio: false,
+                selfBrowserSurface: 'exclude',
+                surfaceSwitching: 'include',
+                preferCurrentTab: false,
+              } as DisplayMediaStreamOptions)
+        );
       } catch (firstErr) {
         const firstName = firstErr instanceof DOMException ? firstErr.name : '';
         if (
@@ -1524,6 +1572,8 @@ export function useLiveSupportSession({
           livekitRoomRef.current &&
           livekitRoomRef.current.state === ConnectionState.Connected
         ) {
+          const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+          const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(ua);
           try {
             if (preCapturedStream) {
               const preTrack = preCapturedStream.getVideoTracks()[0];
@@ -1532,22 +1582,48 @@ export function useLiveSupportSession({
                   source: Track.Source.ScreenShare,
                 });
               } else {
-                await livekitRoomRef.current.localParticipant.setScreenShareEnabled(true, {
-                  contentHint: 'detail',
-                  resolution: { width: 1920, height: 1080, frameRate: 30 },
-                  selfBrowserSurface: 'exclude',
-                  surfaceSwitching: 'include',
-                  preferCurrentTab: false,
-                });
+                await livekitRoomRef.current.localParticipant.setScreenShareEnabled(
+                  true,
+                  isMobile
+                    ? { audio: false, resolution: { width: 1280, height: 720, frameRate: 15 } }
+                    : {
+                        contentHint: 'detail',
+                        resolution: { width: 1920, height: 1080, frameRate: 30 },
+                        selfBrowserSurface: 'exclude',
+                        surfaceSwitching: 'include',
+                        preferCurrentTab: false,
+                      }
+                );
               }
             } else {
-              await livekitRoomRef.current.localParticipant.setScreenShareEnabled(true, {
-                contentHint: 'detail',
-                resolution: { width: 1920, height: 1080, frameRate: 30 },
-                selfBrowserSurface: 'exclude',
-                surfaceSwitching: 'include',
-                preferCurrentTab: false,
-              });
+              try {
+                await livekitRoomRef.current.localParticipant.setScreenShareEnabled(
+                  true,
+                  isMobile
+                    ? { audio: false, resolution: { width: 1280, height: 720, frameRate: 15 } }
+                    : {
+                        contentHint: 'detail',
+                        resolution: { width: 1920, height: 1080, frameRate: 30 },
+                        selfBrowserSurface: 'exclude',
+                        surfaceSwitching: 'include',
+                        preferCurrentTab: false,
+                      }
+                );
+              } catch (firstLkErr) {
+                const firstName = firstLkErr instanceof DOMException ? firstLkErr.name : '';
+                if (
+                  firstName === 'AbortError' ||
+                  firstName === 'NotAllowedError' ||
+                  firstName === 'PermissionDeniedError' ||
+                  firstName === 'NotSupportedError'
+                ) {
+                  throw firstLkErr;
+                }
+                // Automatic minimal-constraint fallback (helps mobile Chromium devices)
+                await livekitRoomRef.current.localParticipant.setScreenShareEnabled(true, {
+                  audio: false,
+                });
+              }
             }
             setScreenShareEnabledSync(true);
             syncLiveKitLocalStreamsRef.current?.();

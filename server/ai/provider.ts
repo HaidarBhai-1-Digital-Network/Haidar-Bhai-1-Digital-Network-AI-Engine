@@ -556,18 +556,18 @@ function formatGeminiError(err: unknown): Error {
   if (raw.includes('PERMISSION_DENIED') || raw.includes('403') || raw.includes('API_KEY_INVALID') || raw.includes('400')) {
     console.warn('[GeminiAIProvider] Auth/config issue:', raw.slice(0, 240));
     return new Error(
-      'AI service authentication failed. Please verify the server GEMINI_API_KEY configuration in Settings > Secrets.'
+      'আপনার Gemini API Key-টি সঠিক নয় বা অনুমোদন পায়নি। অনুগ্রহ করে উপরের "API Keys" বাটনে গিয়ে আপনার সঠিক ও সক্রিয় Gemini API Key যাচাই করুন।'
     );
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     console.warn('[GeminiAIProvider] Quota/rate limit reached (429).');
     if (/free_tier|limit:\s*0/i.test(raw)) {
       return new Error(
-        'এই AI মডেলটি (বিশেষত ইমেজ জেনারেশন) ব্যবহারের জন্য Paid/Billing-সক্রিয় Gemini API Key প্রয়োজন। অনুগ্রহ করে Settings > Secrets থেকে বিলিং-সক্রিয় API Key নির্বাচন করুন অথবা কিছুক্ষণ পর আবার চেষ্টা করুন।'
+        'Google-এর নিয়ম অনুযায়ী AI ছবি তৈরির (Image Generation) জন্য আপনার নিজস্ব Billing/Paid-সক্রিয় Gemini API Key প্রয়োজন। ফ্রি Gemini API Key দিয়ে চ্যাট, ভয়েস ও স্ক্রিনশট বিশ্লেষণ স্বাভাবিকভাবে করা যায়, কিন্তু ছবি তৈরি করতে হলে উপরের "API Keys" বাটনে একটি Billing-সক্রিয় Gemini API Key যুক্ত করুন।'
       );
     }
     return new Error(
-      'AI provider rate or quota limit reached temporarily. Please wait a moment and try again.'
+      'AI সার্ভারের কোটা বা রেট লিমিট সাময়িকভাবে শেষ হয়ে গেছে। অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।'
     );
   }
   if (raw.includes('NOT_FOUND') || raw.includes('404')) {
@@ -658,10 +658,18 @@ function parseDataUrlToInlineData(
 ): { mimeType: string; data: string } | null {
   const match = /^data:((?:image|audio)\/[a-zA-Z0-9.+-]+)(?:\s*;[^,]*)?;base64,(.+)$/s.exec(dataUrl);
   if (match) {
-    return { mimeType: match[1], data: match[2] };
+    const rawMime = match[1].toLowerCase();
+    return {
+      mimeType: rawMime === 'image/jpg' ? 'image/jpeg' : rawMime,
+      data: match[2].replace(/\s+/g, ''),
+    };
   }
   if (dataUrl && !dataUrl.startsWith('data:')) {
-    return { mimeType: (fallbackMime || 'image/png').split(';')[0].trim(), data: dataUrl };
+    const rawMime = (fallbackMime || 'image/png').split(';')[0].trim().toLowerCase();
+    return {
+      mimeType: rawMime === 'image/jpg' ? 'image/jpeg' : rawMime,
+      data: dataUrl.replace(/\s+/g, ''),
+    };
   }
   return null;
 }
@@ -1073,9 +1081,11 @@ class GeminiAIProvider implements AIProvider {
           const attemptSignal = AbortSignal.any([combinedSignal, attemptAbortController.signal]);
           const hasFallback = candidates.length > 1 || attempt < attemptModels.length - 1;
           const firstByteTimeoutMs = hasFallback
-            ? complexity === 'complex' || latestUserAttachmentsCount > 0
-              ? 9500
-              : 6500
+            ? latestUserAttachmentsCount > 0
+              ? 20000
+              : complexity === 'complex'
+                ? 11000
+                : 6500
             : 45000;
           let receivedAnyData = false;
           const firstByteTimer = setTimeout(() => {
@@ -1463,7 +1473,12 @@ export async function generateGeminiImage(options: {
       } catch (err) {
         lastError = err;
         const cls = classifyProviderError(err);
-        if (cls.isRateLimit || cls.isAuthError) {
+        // On free API keys, an HD/Pro image model may hit quota/tier limits — try remaining models (e.g. gemini-3.1-flash-lite-image) on the same key first
+        if (cls.isAuthError) {
+          recordCandidateFailure(candidate, err);
+          break;
+        }
+        if (cls.isRateLimit && model === candidateModels[candidateModels.length - 1]) {
           recordCandidateFailure(candidate, err);
           break;
         }

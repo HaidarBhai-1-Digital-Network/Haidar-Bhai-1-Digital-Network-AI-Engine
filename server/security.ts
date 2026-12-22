@@ -322,18 +322,36 @@ declare global {
 }
 
 const lastActiveTouchMap = new Map<string, number>();
+const lastOwnerActivityMap = new Map<string, number>();
+
+function touchOwnerActivityThrottled(ownerKey: string, nowMs: number): void {
+  const lastSeen = lastOwnerActivityMap.get(ownerKey) || 0;
+  if (nowMs - lastSeen <= 60_000) return;
+  if (lastOwnerActivityMap.size > 5000) {
+    lastOwnerActivityMap.clear();
+  }
+  lastOwnerActivityMap.set(ownerKey, nowMs);
+  try {
+    storage.touchOwnerActivity(ownerKey);
+  } catch {
+    // Non-critical activity touch
+  }
+}
 
 export function attachIdentity(req: Request, res: Response, next: NextFunction) {
   const cookies = parseCookies(req);
+  const now = Date.now();
 
   let user: PublicUser | null = null;
   const sessionToken = extractBearerToken(req) || cookies[USER_COOKIE_NAME];
   if (sessionToken) {
     user = storage.findSessionUser(hashSessionToken(sessionToken));
     if (user) {
-      const now = Date.now();
       const lastTouched = lastActiveTouchMap.get(user.id) || 0;
       if (now - lastTouched > 60_000) {
+        if (lastActiveTouchMap.size > 5000) {
+          lastActiveTouchMap.clear();
+        }
         lastActiveTouchMap.set(user.id, now);
         try {
           storage.touchUserLastActive(user.id);
@@ -362,12 +380,16 @@ export function attachIdentity(req: Request, res: Response, next: NextFunction) 
     });
   }
 
+  const ownerType = user ? 'user' : 'guest';
+  const ownerId = user ? user.id : guestId;
+  touchOwnerActivityThrottled(`${ownerType}:${ownerId}`, now);
+
   req.identity = {
     user,
     guestId,
     guestToken,
-    ownerId: user ? user.id : guestId,
-    ownerType: user ? 'user' : 'guest',
+    ownerId,
+    ownerType,
   };
   next();
 }

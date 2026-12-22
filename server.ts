@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import {
   aiProviderRegistry,
@@ -234,6 +235,41 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '10mb' }));
+  app.use((req, res, next) => {
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (req.method !== 'GET' || !acceptEnc.includes('gzip')) {
+      next();
+      return;
+    }
+    const urlPath = req.path || '';
+    if (
+      urlPath.startsWith('/api/software-store/download/') ||
+      urlPath.startsWith('/api/voice/welcome-audio') ||
+      urlPath.includes('/stream')
+    ) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = (body: any) => {
+      if (res.headersSent) return origJson(body);
+      try {
+        const raw = Buffer.from(JSON.stringify(body), 'utf8');
+        if (raw.length < 1024) {
+          return origJson(body);
+        }
+        const gz = zlib.gzipSync(raw, { level: 6 });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(gz.length));
+        return res.send(gz);
+      } catch {
+        return origJson(body);
+      }
+    };
+    next();
+  });
   app.use(attachIdentity);
 
   const chatLimiter = createRateLimiter('chat', () => storage.getSystemSettings().maxRequestsPerMinute);
@@ -1676,7 +1712,7 @@ async function startServer() {
     if (!allowSharedFallback && storage.getOperationalKeySummary(ownerKey, false).totalOperationalKeys === 0) {
       res.status(403).json({
         error:
-          'ফ্রি স্টুডেন্ট প্ল্যানে ভয়েস টাইপিং ব্যবহার করতে উপরের "API Keys (5 + 5)" বাটনে আপনার নিজস্ব কমপক্ষে ১টি Gemini বা Groq API Key যুক্ত করুন।',
+          'ফ্রি স্টুডেন্ট প্ল্যানে ভয়েস টাইপিং ব্যবহার করতে উপরের "API Keys (5 + 5)" বাটনে আপনার নিজস্ব কমপক্ষে ১টি Gemini বা Groq API Key যুক্ত করুন। বর্তমানে কোনো শেয়ার্ড ফ্রি পুল কী সক্রিয় নেই।',
       });
       return;
     }
@@ -1751,7 +1787,11 @@ async function startServer() {
       };
     }
 
-    const check = imageQuotaService.attemptReserveQuota(subjectId, ownerKey, allowSharedFallback);
+    const check = imageQuotaService.attemptReserveQuota(
+      subjectId,
+      ownerKey,
+      allowSharedFallback
+    );
     if (!check.ok) {
       res.status(check.statusCode).json({
         error: check.error,
@@ -1895,7 +1935,7 @@ async function startServer() {
     if (!isConversationPaused && !allowSharedFallback && preCheckKeySummary.totalOperationalKeys === 0) {
       res.status(403).json({
         error:
-          'ফ্রি স্টুডেন্ট প্ল্যানে AI চ্যাট ব্যবহার করতে অনুগ্রহ করে উপরের "API Keys (5 + 5)" বাটনে আপনার নিজস্ব কমপক্ষে ১টি সক্রিয় Gemini বা Groq API Key যুক্ত করুন—অথবা Paid Student হিসেবে আপনার Order / Transaction ID ভেরিফাই করুন।',
+          'ফ্রি স্টুডেন্ট প্ল্যানে AI চ্যাট ব্যবহার করতে অনুগ্রহ করে উপরের "API Keys (5 + 5)" বাটনে আপনার নিজস্ব কমপক্ষে ১টি সক্রিয় Gemini বা Groq API Key যুক্ত করুন—অথবা Paid Student হিসেবে আপনার Order / Transaction ID ভেরিফাই করুন। বর্তমানে কোনো শেয়ার্ড ফ্রি পুল কী সক্রিয় নেই।',
       });
       return;
     }
@@ -1905,23 +1945,29 @@ async function startServer() {
       const content = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
       const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
       const validAttachments: MessageAttachment[] = [];
+      let attemptedImageCount = 0;
 
       for (const item of rawAttachments.slice(0, 3)) {
-        if (
-          item &&
-          item.kind === 'image' &&
-          typeof item.mimeType === 'string' &&
-          /^image\/(png|jpeg|jpg|webp|gif)$/i.test(item.mimeType) &&
-          typeof item.dataUrl === 'string' &&
-          item.dataUrl.startsWith('data:image/') &&
-          item.dataUrl.length <= 4_500_000
-        ) {
-          validAttachments.push({
-            kind: 'image',
-            mimeType: item.mimeType,
-            dataUrl: item.dataUrl,
-            name: typeof item.name === 'string' ? item.name.slice(0, 120) : undefined,
-          });
+        if (item && item.kind === 'image') {
+          attemptedImageCount += 1;
+          const cleanMime =
+            typeof item.mimeType === 'string'
+              ? item.mimeType.split(';')[0].trim().toLowerCase()
+              : '';
+          const normalizedMime = cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime;
+          if (
+            /^image\/(png|jpeg|webp|gif|heic|heif|avif)$/i.test(normalizedMime) &&
+            typeof item.dataUrl === 'string' &&
+            item.dataUrl.startsWith('data:image/') &&
+            item.dataUrl.length <= 7_000_000
+          ) {
+            validAttachments.push({
+              kind: 'image',
+              mimeType: normalizedMime,
+              dataUrl: item.dataUrl.replace(/^data:image\/jpg;/i, 'data:image/jpeg;'),
+              name: typeof item.name === 'string' ? item.name.slice(0, 120) : undefined,
+            });
+          }
         } else if (
           item &&
           item.kind === 'audio' &&
@@ -1946,6 +1992,14 @@ async function startServer() {
 
       const hasImageAttachment = validAttachments.some((a) => a.kind === 'image');
       const hasAudioAttachment = validAttachments.some((a) => a.kind === 'audio');
+
+      if (attemptedImageCount > 0 && !hasImageAttachment) {
+        res.status(400).json({
+          error:
+            'স্ক্রিনশটটি সঠিক ফরম্যাটে বা সাইজের মধ্যে পাওয়া যায়নি (সর্বোচ্চ ৫ MB, PNG/JPG/WebP)। অনুগ্রহ করে স্ক্রিনশটটি পুনরায় নির্বাচন করে পাঠান।',
+        });
+        return;
+      }
 
       if (!content && validAttachments.length === 0) {
         res.status(400).json({ error: 'Message, voice clip, or screenshot attachment cannot be empty.' });
@@ -4927,13 +4981,81 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir, { index: false, maxAge: '1h' }));
+    const staticGzipCache = new Map<string, { mtimeMs: number; buf: Buffer; mime: string }>();
+    const MIME_BY_EXT: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.json': 'application/json; charset=utf-8',
+      '.html': 'text/html; charset=utf-8',
+    };
+
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (!acceptEnc.includes('gzip')) return next();
+      const rel = req.path;
+      const ext = path.extname(rel).toLowerCase();
+      const mime = MIME_BY_EXT[ext];
+      if (!mime || !rel.startsWith('/assets/')) return next();
+
+      const fullPath = path.resolve(distDir, '.' + rel);
+      if (!fullPath.startsWith(distDir + path.sep)) return next();
+      try {
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile() || stat.size < 1024) return next();
+        let cached = staticGzipCache.get(fullPath);
+        if (!cached || cached.mtimeMs !== stat.mtimeMs) {
+          const raw = fs.readFileSync(fullPath);
+          cached = { mtimeMs: stat.mtimeMs, buf: zlib.gzipSync(raw, { level: 6 }), mime };
+          staticGzipCache.set(fullPath, cached);
+        }
+        res.setHeader('Content-Type', cached.mime);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Content-Length', String(cached.buf.length));
+        if (req.method === 'HEAD') return res.status(200).end();
+        return res.status(200).send(cached.buf);
+      } catch {
+        return next();
+      }
+    });
+
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      })
+    );
     app.all('/api/*', (_req, res) => {
       res.status(404).json({ error: 'API endpoint not found.' });
     });
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
+        res.setHeader('Cache-Control', 'no-cache');
+        const acceptEnc = String(req.headers['accept-encoding'] || '');
+        if (acceptEnc.includes('gzip')) {
+          try {
+            const raw = fs.readFileSync(indexFile);
+            const gz = zlib.gzipSync(raw, { level: 6 });
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.setHeader('Content-Length', String(gz.length));
+            return res.status(200).send(gz);
+          } catch {
+            // Fall through to sendFile
+          }
+        }
         res.sendFile(indexFile);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');

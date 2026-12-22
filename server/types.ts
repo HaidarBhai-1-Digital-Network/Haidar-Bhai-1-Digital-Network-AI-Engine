@@ -582,6 +582,11 @@ export interface ApiKeyPoolSummary {
   hasEnvGeminiFallback: boolean;
   adminOperationalKeys?: number;
   hasAdminPoolFallback?: boolean;
+  communityIdleGemini?: number;
+  communityIdleGroq?: number;
+  communityIdleOperationalKeys?: number;
+  hasCommunityIdleFallback?: boolean;
+  idleShareHours?: number;
   totalOperationalKeys: number;
   studentGeminiConfigured: number;
   studentGroqConfigured: number;

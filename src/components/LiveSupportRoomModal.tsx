@@ -1313,7 +1313,7 @@ export function LiveSupportRoomModal({
                 <div
                   role="toolbar"
                   aria-label="Live support controls"
-                  className="flex flex-row flex-nowrap items-center justify-start xl:justify-between gap-1.5 xl:gap-2 overflow-x-auto pb-0.5"
+                  className="flex snap-x flex-row flex-nowrap items-center justify-start gap-1.5 overflow-x-auto pb-1 xl:justify-between xl:gap-2 xl:pb-0.5"
                 >
                   {/* 1. Video Call */}
                   <button
@@ -1328,7 +1328,7 @@ export function LiveSupportRoomModal({
                           : 'Video Call চালু করতে ক্লিক করুন'
                     }
                     onClick={() => void toggleCamera()}
-                    className={`hb-btn-anim inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                    className={`hb-btn-anim inline-flex h-10 snap-start items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
                       !buttonPrefs.video
                         ? 'border-slate-700 bg-slate-900 text-slate-400'
                         : cameraEnabled
@@ -1368,7 +1368,7 @@ export function LiveSupportRoomModal({
                           : 'Audio Call চালু করতে ক্লিক করুন'
                     }
                     onClick={() => void toggleMicrophone()}
-                    className={`hb-btn-anim inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                    className={`hb-btn-anim inline-flex h-10 snap-start items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
                       !buttonPrefs.audio
                         ? 'border-slate-700 bg-slate-900 text-slate-400'
                         : micEnabled
@@ -1410,7 +1410,7 @@ export function LiveSupportRoomModal({
                           : 'Screen Share চালু করতে ক্লিক করুন'
                     }
                     onClick={() => void toggleScreenShare()}
-                    className={`hb-btn-anim inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                    className={`hb-btn-anim inline-flex h-10 snap-start items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
                       !buttonPrefs.screen_share
                         ? 'border-slate-700 bg-slate-900 text-slate-400'
                         : screenShareEnabled
@@ -1450,7 +1450,7 @@ export function LiveSupportRoomModal({
                           : 'File Sharing প্যানেল চালু করতে ক্লিক করুন'
                     }
                     onClick={toggleToolbarFilesTab}
-                    className={`hb-btn-anim inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
+                    className={`hb-btn-anim inline-flex h-10 snap-start items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 ${
                       !buttonPrefs.file_sharing
                         ? 'border-slate-700 bg-slate-900 text-slate-400'
                         : sideTab === 'files'

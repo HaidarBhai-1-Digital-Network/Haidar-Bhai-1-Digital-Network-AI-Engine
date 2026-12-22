@@ -141,36 +141,52 @@ async function compressImageFile(file: File): Promise<MessageAttachment> {
     reader.readAsDataURL(file);
   });
 
+  const rawMime = (file.type || '').toLowerCase();
+  const normalizedFallbackMime =
+    rawMime === 'image/jpg'
+      ? 'image/jpeg'
+      : /^image\/(png|jpeg|webp|gif|heic|heif|avif)$/.test(rawMime)
+        ? rawMime
+        : 'image/jpeg';
+
   return await new Promise<MessageAttachment>((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1440;
+      const maxDim = 1280;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = Math.min(maxDim / width, maxDim / height);
-        width = Math.round(width * scale);
-        height = Math.round(height * scale);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
       }
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        resolve({ kind: 'image', mimeType: file.type || 'image/png', dataUrl, name: file.name });
+        resolve({ kind: 'image', mimeType: normalizedFallbackMime, dataUrl, name: file.name });
         return;
       }
+      // Always paint a white backdrop so transparent PNGs convert cleanly to JPEG
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      const outputMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-      const compressed = canvas.toDataURL(outputMime, 0.88);
+      const isSmallPng = rawMime === 'image/png' && dataUrl.length < 1_100_000;
+      const outputMime = isSmallPng ? 'image/png' : 'image/jpeg';
+      const compressed = canvas.toDataURL(outputMime, 0.84);
+      const useCompressed =
+        ! /^image\/(png|jpeg|webp|gif)$/.test(rawMime) ||
+        compressed.length < dataUrl.length ||
+        dataUrl.length > 2_000_000;
       resolve({
         kind: 'image',
-        mimeType: outputMime,
-        dataUrl: compressed.length < dataUrl.length ? compressed : dataUrl,
+        mimeType: useCompressed ? outputMime : normalizedFallbackMime,
+        dataUrl: useCompressed ? compressed : dataUrl,
         name: file.name,
       });
     };
     img.onerror = () => {
-      resolve({ kind: 'image', mimeType: file.type || 'image/png', dataUrl, name: file.name });
+      resolve({ kind: 'image', mimeType: normalizedFallbackMime, dataUrl, name: file.name });
     };
     img.src = dataUrl;
   });
@@ -534,10 +550,29 @@ export function ChatWorkspace({
     }
     setScreenShareError(null);
 
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+    const isInApp = /FBAN|FBAV|Instagram|Messenger|Line\/|Twitter|WhatsApp|Snapchat/i.test(ua);
+    const isMobile = isIOS || /Android|Mobile/i.test(ua);
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
-      setScreenShareError(
-        'এই ব্রাউজার বা প্রিভিউ উইন্ডোতে সরাসরি স্ক্রিন শেয়ার অনুমোদিত নয়। অনুগ্রহ করে ডানপাশের "নতুন ট্যাবে খুলুন" চাপুন অথবা পাশের Screenshot বাটন / Ctrl+V ব্যবহার করুন।'
-      );
+      if (isIOS) {
+        setScreenShareError(
+          'iPhone/iPad ব্রাউজারে Apple সরাসরি স্ক্রিন শেয়ার অনুমোদন করে না। পাশের Screenshot বাটন চেপে স্ক্রিনশট পাঠান — AI সাথে সাথে দেখে সমাধান দেবে।'
+        );
+      } else if (isInApp) {
+        setScreenShareError(
+          'Messenger/Facebook/WhatsApp-এর ভেতরের ব্রাউজারে স্ক্রিন শেয়ার কাজ করে না। ডান উপরের মেনু (⋮) থেকে "Open in Chrome" চাপুন, অথবা পাশের Screenshot বাটন ব্যবহার করুন।'
+        );
+      } else if (isMobile) {
+        setScreenShareError(
+          'আপনার মোবাইলের এই ব্রাউজারে সরাসরি স্ক্রিন শেয়ার সাপোর্ট করে না। Google Chrome-এ খুলুন অথবা পাশের Screenshot বাটন দিয়ে স্ক্রিনশট পাঠান।'
+        );
+      } else {
+        setScreenShareError(
+          'এই ব্রাউজার বা প্রিভিউ উইন্ডোতে সরাসরি স্ক্রিন শেয়ার অনুমোদিত নয়। অনুগ্রহ করে ডানপাশের "নতুন ট্যাবে খুলুন" চাপুন অথবা পাশের Screenshot বাটন / Ctrl+V ব্যবহার করুন।'
+        );
+      }
       return;
     }
 
@@ -545,18 +580,27 @@ export function ChatWorkspace({
     try {
       let stream: MediaStream;
       try {
-        const displayOptions = {
-          video: {
-            displaySurface: 'window',
-            width: { ideal: 1920, max: 3840 },
-            height: { ideal: 1080, max: 2160 },
-            frameRate: { ideal: 15, max: 30 },
-          },
-          audio: false,
-          selfBrowserSurface: 'exclude',
-          surfaceSwitching: 'include',
-          preferCurrentTab: false,
-        } as DisplayMediaStreamOptions;
+        const displayOptions = isMobile
+          ? ({
+              video: {
+                width: { ideal: 1280, max: 1920 },
+                height: { ideal: 720, max: 1280 },
+                frameRate: { ideal: 15, max: 30 },
+              },
+              audio: false,
+            } as DisplayMediaStreamOptions)
+          : ({
+              video: {
+                displaySurface: 'window',
+                width: { ideal: 1920, max: 3840 },
+                height: { ideal: 1080, max: 2160 },
+                frameRate: { ideal: 15, max: 30 },
+              },
+              audio: false,
+              selfBrowserSurface: 'exclude',
+              surfaceSwitching: 'include',
+              preferCurrentTab: false,
+            } as DisplayMediaStreamOptions);
         stream = await navigator.mediaDevices.getDisplayMedia(displayOptions);
       } catch (firstErr) {
         const firstName = firstErr instanceof DOMException ? firstErr.name : '';
@@ -606,10 +650,16 @@ export function ChatWorkspace({
         );
       } else if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
         setScreenShareError(
-          'স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি। ব্রাউজার প্রম্পট থেকে Allow করুন অথবা পাশের Screenshot বাটন ব্যবহার করুন।'
+          isMobile
+            ? 'স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি। পপ-আপ এলে "Start now / Allow" চাপুন, অথবা পাশের Screenshot বাটন ব্যবহার করুন।'
+            : 'স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি। ব্রাউজার প্রম্পট থেকে Allow করুন অথবা পাশের Screenshot বাটন ব্যবহার করুন।'
         );
       } else {
-        setScreenShareError('স্ক্রিন শেয়ার শুরু করা যায়নি। পাশের Screenshot বাটন বা Ctrl+V ব্যবহার করতে পারেন।');
+        setScreenShareError(
+          isMobile
+            ? 'মোবাইলে এই ব্রাউজার থেকে স্ক্রিন শেয়ার করা যায়নি। Google Chrome-এ খুলুন অথবা পাশের Screenshot বাটন ব্যবহার করুন।'
+            : 'স্ক্রিন শেয়ার শুরু করা যায়নি। পাশের Screenshot বাটন বা Ctrl+V ব্যবহার করতে পারেন।'
+        );
       }
       stopScreenShare();
     } finally {
@@ -1114,13 +1164,6 @@ export function ChatWorkspace({
       );
       return;
     }
-    if (isFreeStudentLocked) {
-      setImgError(
-        'ফ্রি স্টুডেন্ট অ্যাকাউন্টে AI ছবি তৈরি করতে নিজের Gemini API Key যুক্ত করুন অথবা Paid Student ভেরিফাই করুন।'
-      );
-      onOpenApiKeys?.();
-      return;
-    }
     const cleanPrompt = imgPrompt.trim();
     if (cleanPrompt.length < 3 || imgGenerating) {
       setImgError('ছবি তৈরির বর্ণনা (কমপক্ষে ৩ অক্ষর) লিখুন।');
@@ -1441,11 +1484,27 @@ export function ChatWorkspace({
         className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6"
       >
         {!hasMessages ? (
-          <div className="mx-auto flex min-h-full max-w-4xl flex-col items-center justify-center px-3 py-8 text-center">
-            <h2 className="font-display text-2xl font-bold leading-snug tracking-tight text-slate-900 sm:text-4xl lg:text-[2.6rem] dark:text-slate-100 text-balance">
+          <div
+            className={`mx-auto flex min-h-full max-w-4xl flex-col items-center justify-center px-3 text-center transition-all ${
+              imageStudioOpen ? 'py-2 sm:py-3' : 'py-8'
+            }`}
+          >
+            <h2
+              className={`font-display font-bold leading-snug tracking-tight text-slate-900 dark:text-slate-100 text-balance ${
+                imageStudioOpen
+                  ? 'text-lg sm:text-2xl lg:text-3xl'
+                  : 'text-2xl sm:text-4xl lg:text-[2.6rem]'
+              }`}
+            >
               Haidar Bhai 1 Digital Network এ আপনাকে স্বাগতম।
             </h2>
-            <p className="mt-3 font-display text-base font-medium text-teal-700 sm:text-xl lg:text-2xl dark:text-teal-400">
+            <p
+              className={`font-display font-medium text-teal-700 dark:text-teal-400 ${
+                imageStudioOpen
+                  ? 'mt-1 text-xs sm:text-sm lg:text-base'
+                  : 'mt-3 text-base sm:text-xl lg:text-2xl'
+              }`}
+            >
               প্রিয় শিক্ষার্থী, কিভাবে আপনাকে সাহায্য করতে পারি?
             </p>
           </div>
@@ -1889,7 +1948,7 @@ export function ChatWorkspace({
                 <span className="leading-relaxed">
                   {supportState === 'HUMAN_ACTIVE'
                     ? 'আমাদের অফিসিয়াল সাপোর্ট অফিসার বর্তমানে আপনার বিষয়টি সরাসরি দেখছেন ও উত্তর দিচ্ছেন। অনুগ্রহ করে ধৈর্য ধরে অফিসারের সাথেই কথা চালিয়ে যান; প্রয়োজনে নিচে অতিরিক্ত তথ্য বা ছবি পাঠাতে পারেন।'
-                    : 'আপনার অনুরোধটি আমাদের সাপোর্ট অফিসারদের কাছে পৌঁছে গেছে। অ্যাডমিন প্যানেলে অফিসাররা অন্যান্য শিক্ষার্থীদের সহায়তায় ব্যস্ত থাকায় উত্তর দিতে কিছুটা সময় লাগতে পারে—অনুগ্রহ করে ধৈর্য ধরে অপেক্ষা করুন, আমাদের টিম খুব দ্রুত আপনার সাথে যোগাযোগ করবেন। এই সময়ে ভয়েস ও এআই সুবিধাগুলো সাময়িকভাবে বন্ধ রাখা হয়েছে; চাইলে নিচে প্রয়োজনীয় তথ্য বা ছবি পাঠাতে পারেন।'}
+                    : 'আপনার অনুরোধটি আমাদের সাপোর্ট অফিসারদের কাছে পৌঁছে গেছে। আমাদের অফিসাররা অন্যান্য শিক্ষার্থীদের সহায়তায় ব্যস্ত থাকায় উত্তর দিতে কিছুটা সময় লাগতে পারে—অনুগ্রহ করে ধৈর্য ধরে অপেক্ষা করুন, আমাদের টিম খুব দ্রুত আপনার সাথে যোগাযোগ করবেন। এই সময়ে ভয়েস ও এআই সুবিধাগুলো সাময়িকভাবে বন্ধ রাখা হয়েছে; চাইলে নিচে প্রয়োজনীয় তথ্য বা ছবি পাঠাতে পারেন।'}
                 </span>
               </div>
               <button
@@ -1920,7 +1979,7 @@ export function ChatWorkspace({
                     ফ্রি স্টুডেন্ট অ্যাকাউন্ট — AI চালু করতে নিজের API Key যুক্ত করুন
                   </div>
                   <p className="text-[11px] leading-snug opacity-90">
-                    ফ্রি অ্যাকাউন্টে অ্যাডমিন API পুল বন্ধ থাকে। AI চ্যাট, ভয়েস বা ছবি ব্যবহার করতে নিজের
+                    ফ্রি অ্যাকাউন্টে AI চ্যাট, ভয়েস বা ছবি ব্যবহার করতে আপনার নিজস্ব
                     Gemini বা Groq Key যুক্ত করুন অথবা Order ID দিয়ে Paid Student ভেরিফাই করুন।
                   </p>
                 </div>
@@ -2153,13 +2212,13 @@ export function ChatWorkspace({
                   placeholder="কী ধরনের ছবি তৈরি করতে চান বর্ণনা করুন (বাংলা বা English)..."
                   className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
                   <select
                     value={imgAspectRatio}
                     onChange={(e) =>
                       setImgAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '4:3' | '3:4')
                     }
-                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-teal-600 focus:outline-none sm:h-8 sm:flex-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     aria-label="Aspect ratio"
                   >
                     <option value="1:1">1:1 Square</option>
@@ -2171,7 +2230,7 @@ export function ChatWorkspace({
                   <select
                     value={imgQuality}
                     onChange={(e) => setImgQuality(e.target.value as 'standard' | 'hd')}
-                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-teal-600 focus:outline-none sm:h-8 sm:flex-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     aria-label="Image quality"
                   >
                     <option value="standard">Fast (Standard)</option>
@@ -2181,7 +2240,7 @@ export function ChatWorkspace({
                     type="button"
                     disabled={imgGenerating || !imgPrompt.trim()}
                     onClick={() => void handleGenerateImage()}
-                    className="hb-btn-anim inline-flex h-8 items-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-purple-600 px-3 text-xs font-semibold text-white shadow-xs hover:from-violet-700 hover:to-purple-700 disabled:opacity-50"
+                    className="hb-btn-anim inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-purple-600 px-3 text-xs font-semibold text-white shadow-xs hover:from-violet-700 hover:to-purple-700 disabled:opacity-50 sm:h-8 sm:w-auto sm:shrink-0"
                   >
                     {imgGenerating ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2193,9 +2252,13 @@ export function ChatWorkspace({
                 </div>
               </div>
 
-              {pendingAttachments.some((a) => a.kind === 'image') && (
+              {pendingAttachments.some((a) => a.kind === 'image') ? (
                 <p className="mt-1.5 text-[11px] text-teal-800 dark:text-teal-300">
                   Reference image attached — এটি ভিত্তি করে নতুন/সম্পাদিত ছবি তৈরি হবে।
+                </p>
+              ) : (
+                <p className="mt-1.5 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                  দ্রষ্টব্য: Google-এর নিয়ম অনুযায়ী AI ছবি তৈরির জন্য Billing/Paid-সক্রিয় Gemini API Key প্রয়োজন (ফ্রি Key দিয়ে চ্যাট, ভয়েস ও স্ক্রিনশট বিশ্লেষণ চলবে)।
                 </p>
               )}
 
@@ -2304,12 +2367,12 @@ export function ChatWorkspace({
                       </p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleCaptureAndAttachScreen()}
                       disabled={screenCapturing || pendingAttachments.length >= 3}
-                      className="hb-btn-anim inline-flex h-8 items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-700/70 dark:bg-sky-950/70 dark:text-sky-200 dark:hover:bg-sky-900/80 whitespace-nowrap"
+                      className="hb-btn-anim inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50 sm:flex-none dark:border-sky-700/70 dark:bg-sky-950/70 dark:text-sky-200 dark:hover:bg-sky-900/80 whitespace-nowrap"
                     >
                       <Camera className="hb-btn-icon h-3.5 w-3.5" />
                       <span>বক্সে সংযুক্ত</span>
@@ -2318,7 +2381,7 @@ export function ChatWorkspace({
                       type="button"
                       onClick={() => void handleCaptureAndAskAi()}
                       disabled={isStreaming || screenCapturing}
-                      className="hb-btn-anim inline-flex h-8 items-center gap-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-2.5 text-[11px] font-semibold text-white shadow-xs hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 whitespace-nowrap"
+                      className="hb-btn-anim inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-2.5 text-[11px] font-semibold text-white shadow-xs hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 sm:flex-none whitespace-nowrap"
                     >
                       {screenCapturing ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2330,7 +2393,7 @@ export function ChatWorkspace({
                     <button
                       type="button"
                       onClick={stopScreenShare}
-                      className="hb-btn-anim inline-flex h-8 items-center gap-1 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 px-2.5 text-[11px] font-semibold text-white shadow-xs hover:from-rose-500 hover:to-red-500 whitespace-nowrap"
+                      className="hb-btn-anim inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 px-2.5 text-[11px] font-semibold text-white shadow-xs hover:from-rose-500 hover:to-red-500 whitespace-nowrap"
                     >
                       <MonitorOff className="hb-btn-icon h-3.5 w-3.5" />
                       <span>শেয়ার বন্ধ</span>

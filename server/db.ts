@@ -688,6 +688,14 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_api_key_slots_lookup
       ON api_key_slots(scope, owner_key, provider, is_enabled, slot_index);
 
+    CREATE TABLE IF NOT EXISTS owner_activity (
+      owner_key TEXT PRIMARY KEY,
+      last_seen_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_owner_activity_last_seen
+      ON owner_activity(last_seen_at);
+
     CREATE TABLE IF NOT EXISTS verified_student_purchases (
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL,
@@ -1764,6 +1772,7 @@ export const storage = {
     const tx = db.transaction(() => {
       db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(id);
       db.prepare(`DELETE FROM officer_availability WHERE user_id = ?`).run(id);
+      db.prepare(`DELETE FROM owner_activity WHERE owner_key = ?`).run(`user:${id}`);
       db.prepare(
         `UPDATE staff_invitations SET accepted_user_id = NULL WHERE accepted_user_id = ?`
       ).run(id);
@@ -1774,10 +1783,23 @@ export const storage = {
   },
 
   touchUserLastActive(userId: string): void {
-    db.prepare(`UPDATE users SET last_active_at = ? WHERE id = ?`).run(
-      new Date().toISOString(),
-      userId
-    );
+    const nowIso = new Date().toISOString();
+    db.prepare(`UPDATE users SET last_active_at = ? WHERE id = ?`).run(nowIso, userId);
+    db.prepare(
+      `INSERT INTO owner_activity (owner_key, last_seen_at)
+       VALUES (?, ?)
+       ON CONFLICT(owner_key) DO UPDATE SET last_seen_at = excluded.last_seen_at`
+    ).run(`user:${userId}`, nowIso);
+  },
+
+  touchOwnerActivity(ownerKey: string): void {
+    if (!/^(user|guest):[a-zA-Z0-9_-]{8,128}$/.test(ownerKey)) return;
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO owner_activity (owner_key, last_seen_at)
+       VALUES (?, ?)
+       ON CONFLICT(owner_key) DO UPDATE SET last_seen_at = excluded.last_seen_at`
+    ).run(ownerKey, nowIso);
   },
 
   createSession(userId: string, tokenHash: string, expiresAt: string): void {
@@ -3085,7 +3107,7 @@ export const storage = {
       upsert.run('max_requests_per_minute', String(clamped), now);
     }
     if (updates.dailyImageLimit !== undefined) {
-      const clamped = Math.max(0, Math.min(2, Math.round(updates.dailyImageLimit)));
+      const clamped = Math.max(0, Math.min(50, Math.round(updates.dailyImageLimit)));
       upsert.run('daily_image_limit', String(clamped), now);
     }
     if (updates.featureSettings !== undefined) {
@@ -4726,6 +4748,7 @@ export const storage = {
     studentOwnerKey?: string;
     provider?: ApiKeyProvider;
     includeAdminPool?: boolean;
+    includeIdleCommunityPool?: boolean;
   }): Array<{
     id: string;
     scope: ApiKeyScope;
@@ -4735,50 +4758,22 @@ export const storage = {
     apiKey: string;
     inCooldown: boolean;
     status: ApiKeySlotStatus;
+    isIdleCommunity: boolean;
   }> {
+    const IDLE_SHARE_HOURS = 12;
     const includeAdminPool = options?.includeAdminPool !== false;
-    const nowIso = new Date().toISOString();
-    const args: any[] = [];
-    const conditions: string[] = [`is_enabled = 1`, `trim(api_key) != ''`];
-    if (options?.provider) {
-      conditions.push(`provider = ?`);
-      args.push(options.provider);
-    }
+    const includeIdleCommunityPool = options?.includeIdleCommunityPool !== false;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const idleCutoffIso = new Date(nowMs - IDLE_SHARE_HOURS * 60 * 60 * 1000).toISOString();
     const validStudentOwnerKey =
       options?.studentOwnerKey && this.isValidApiKeyOwnerKey('student', options.studentOwnerKey)
         ? options.studentOwnerKey
         : undefined;
 
-    if (!includeAdminPool) {
-      if (!validStudentOwnerKey) {
-        return [];
-      }
-      conditions.push(`(scope = 'student' AND owner_key = ?)`);
-      args.push(validStudentOwnerKey);
-    } else if (validStudentOwnerKey) {
-      conditions.push(`(scope = 'admin' OR (scope = 'student' AND owner_key = ?))`);
-      args.push(validStudentOwnerKey);
-    } else {
-      conditions.push(`scope = 'admin'`);
-    }
-
-    const rows = db
-      .prepare(
-        `SELECT id, scope, owner_key, provider, slot_index, api_key, status, cooldown_until, last_used_at
-         FROM api_key_slots
-         WHERE ${conditions.join(' AND ')}
-         ORDER BY
-           CASE WHEN scope = 'student' THEN 0 ELSE 1 END ASC,
-           CASE
-             WHEN status = 'active' AND (cooldown_until IS NULL OR cooldown_until <= ?) THEN 0
-             WHEN status = 'cooldown' AND cooldown_until <= ? THEN 0
-             WHEN status = 'cooldown' THEN 1
-             ELSE 2
-           END ASC,
-           COALESCE(last_used_at, '') ASC,
-           slot_index ASC`
-      )
-      .all(...args, nowIso, nowIso) as any[];
+    const providerArgs: any[] = [];
+    const providerClause = options?.provider ? `AND s.provider = ?` : '';
+    if (options?.provider) providerArgs.push(options.provider);
 
     const out: Array<{
       id: string;
@@ -4789,22 +4784,98 @@ export const storage = {
       apiKey: string;
       inCooldown: boolean;
       status: ApiKeySlotStatus;
+      isIdleCommunity: boolean;
     }> = [];
 
-    for (const r of rows) {
-      const plainKey = decryptSecret(String(r.api_key || ''));
-      if (!plainKey) continue;
-      out.push({
-        id: r.id,
-        scope: r.scope as ApiKeyScope,
-        ownerKey: String(r.owner_key || ''),
-        provider: r.provider as ApiKeyProvider,
-        slotIndex: Number(r.slot_index),
-        apiKey: plainKey,
-        inCooldown: Boolean(r.cooldown_until && r.cooldown_until > nowIso),
-        status: r.status as ApiKeySlotStatus,
-      });
+    const pushRows = (rows: any[], isIdleCommunity: boolean) => {
+      for (const r of rows) {
+        const plainKey = decryptSecret(String(r.api_key || ''));
+        if (!plainKey) continue;
+        out.push({
+          id: r.id,
+          scope: r.scope as ApiKeyScope,
+          ownerKey: String(r.owner_key || ''),
+          provider: r.provider as ApiKeyProvider,
+          slotIndex: Number(r.slot_index),
+          apiKey: plainKey,
+          inCooldown: Boolean(r.cooldown_until && r.cooldown_until > nowIso),
+          status: r.status as ApiKeySlotStatus,
+          isIdleCommunity,
+        });
+      }
+    };
+
+    const orderByClause = `
+      ORDER BY
+        CASE
+          WHEN s.status = 'active' AND (s.cooldown_until IS NULL OR s.cooldown_until <= ?) THEN 0
+          WHEN s.status = 'cooldown' AND s.cooldown_until <= ? THEN 0
+          WHEN s.status = 'cooldown' THEN 1
+          ELSE 2
+        END ASC,
+        COALESCE(s.last_used_at, '') ASC,
+        s.slot_index ASC`;
+
+    // 1. Own student keys
+    if (validStudentOwnerKey) {
+      const ownRows = db
+        .prepare(
+          `SELECT s.id, s.scope, s.owner_key, s.provider, s.slot_index, s.api_key, s.status, s.cooldown_until, s.last_used_at
+           FROM api_key_slots s
+           WHERE s.is_enabled = 1 AND trim(s.api_key) != ''
+             AND s.scope = 'student' AND s.owner_key = ?
+             ${providerClause}
+           ${orderByClause}`
+        )
+        .all(validStudentOwnerKey, ...providerArgs, nowIso, nowIso) as any[];
+      pushRows(ownRows, false);
     }
+
+    // 2. Admin pool keys (strictly only when includeAdminPool is true)
+    if (includeAdminPool) {
+      const adminRows = db
+        .prepare(
+          `SELECT s.id, s.scope, s.owner_key, s.provider, s.slot_index, s.api_key, s.status, s.cooldown_until, s.last_used_at
+           FROM api_key_slots s
+           WHERE s.is_enabled = 1 AND trim(s.api_key) != ''
+             AND s.scope = 'admin'
+             ${providerClause}
+           ${orderByClause}`
+        )
+        .all(...providerArgs, nowIso, nowIso) as any[];
+      pushRows(adminRows, false);
+    }
+
+    // 3. Idle 12h+ Free Student community pool (strictly non-admin, non-staff, non-verified-paid owners)
+    if (includeIdleCommunityPool) {
+      const excludeOwnClause = validStudentOwnerKey ? `AND s.owner_key != ?` : '';
+      const excludeOwnArgs = validStudentOwnerKey ? [validStudentOwnerKey] : [];
+      const idleRows = db
+        .prepare(
+          `SELECT s.id, s.scope, s.owner_key, s.provider, s.slot_index, s.api_key, s.status, s.cooldown_until, s.last_used_at
+           FROM api_key_slots s
+           LEFT JOIN owner_activity oa ON oa.owner_key = s.owner_key
+           LEFT JOIN users u ON (s.owner_key LIKE 'user:%' AND u.id = substr(s.owner_key, 6))
+           WHERE s.is_enabled = 1 AND trim(s.api_key) != ''
+             AND s.scope = 'student'
+             ${excludeOwnClause}
+             ${providerClause}
+             AND (
+               s.owner_key LIKE 'guest:%'
+               OR (
+                 u.id IS NOT NULL
+                 AND u.role != 'admin'
+                 AND u.support_role = 'none'
+                 AND NOT (u.student_tier = 'paid' AND u.verification_status = 'verified')
+               )
+             )
+             AND COALESCE(oa.last_seen_at, u.last_active_at, s.updated_at) <= ?
+           ${orderByClause}`
+        )
+        .all(...excludeOwnArgs, ...providerArgs, idleCutoffIso, nowIso, nowIso) as any[];
+      pushRows(idleRows, true);
+    }
+
     return out;
   },
 
@@ -4861,7 +4932,10 @@ export const storage = {
   },
 
   getOperationalKeySummary(studentOwnerKey?: string, includeAdminPool = true): ApiKeyPoolSummary {
-    const nowIso = new Date().toISOString();
+    const IDLE_SHARE_HOURS = 12;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const idleCutoffIso = new Date(nowMs - IDLE_SHARE_HOURS * 60 * 60 * 1000).toISOString();
     const validStudentOwnerKey =
       studentOwnerKey && this.isValidApiKeyOwnerKey('student', studentOwnerKey)
         ? studentOwnerKey
@@ -4893,6 +4967,31 @@ export const storage = {
         .all(...args) as any[];
     }
 
+    // Count anonymous eligible idle 12h+ free-student keys (zero PII / zero key exposure)
+    const excludeOwnClause = validStudentOwnerKey ? `AND s.owner_key != ?` : '';
+    const excludeOwnArgs = validStudentOwnerKey ? [validStudentOwnerKey] : [];
+    const idleRows = db
+      .prepare(
+        `SELECT s.provider, s.is_enabled, s.status, s.cooldown_until, s.api_key
+         FROM api_key_slots s
+         LEFT JOIN owner_activity oa ON oa.owner_key = s.owner_key
+         LEFT JOIN users u ON (s.owner_key LIKE 'user:%' AND u.id = substr(s.owner_key, 6))
+         WHERE s.is_enabled = 1 AND trim(s.api_key) != ''
+           AND s.scope = 'student'
+           ${excludeOwnClause}
+           AND (
+             s.owner_key LIKE 'guest:%'
+             OR (
+               u.id IS NOT NULL
+               AND u.role != 'admin'
+               AND u.support_role = 'none'
+               AND NOT (u.student_tier = 'paid' AND u.verification_status = 'verified')
+             )
+           )
+           AND COALESCE(oa.last_seen_at, u.last_active_at, s.updated_at) <= ?`
+      )
+      .all(...excludeOwnArgs, idleCutoffIso) as any[];
+
     let configuredGemini = 0;
     let configuredGroq = 0;
     let activeGemini = 0;
@@ -4901,6 +5000,8 @@ export const storage = {
     let adminActiveGroq = 0;
     let studentGeminiConfigured = 0;
     let studentGroqConfigured = 0;
+    let communityIdleGemini = 0;
+    let communityIdleGroq = 0;
 
     for (const r of rows) {
       const plainKey = decryptSecret(String(r.api_key || ''));
@@ -4924,6 +5025,21 @@ export const storage = {
       }
     }
 
+    for (const r of idleRows) {
+      const plainKey = decryptSecret(String(r.api_key || ''));
+      if (!plainKey) continue;
+      const isCooling = Boolean(r.cooldown_until && r.cooldown_until > nowIso);
+      const isOperational = Boolean(r.is_enabled) && r.status !== 'error' && !isCooling;
+      if (!isOperational) continue;
+      if (r.provider === 'gemini') {
+        communityIdleGemini += 1;
+        activeGemini += 1;
+      } else if (r.provider === 'groq') {
+        communityIdleGroq += 1;
+        activeGroq += 1;
+      }
+    }
+
     const cappedStudentGemini = Math.min(5, studentGeminiConfigured);
     const cappedStudentGroq = Math.min(5, studentGroqConfigured);
     const studentTotalCapacity = 10;
@@ -4935,6 +5051,8 @@ export const storage = {
     const hasEnvGroqFallback = includeAdminPool && Boolean(process.env.GROQ_API_KEY?.trim());
     const adminOperationalKeys = includeAdminPool ? adminActiveGemini + adminActiveGroq : 0;
     const hasAdminPoolFallback = adminOperationalKeys > 0;
+    const communityIdleOperationalKeys = communityIdleGemini + communityIdleGroq;
+    const hasCommunityIdleFallback = communityIdleOperationalKeys > 0;
     const totalOperationalKeys =
       activeGemini + activeGroq + (hasEnvGeminiFallback ? 1 : 0) + (hasEnvGroqFallback ? 1 : 0);
 
@@ -4946,6 +5064,11 @@ export const storage = {
       hasEnvGeminiFallback,
       adminOperationalKeys,
       hasAdminPoolFallback,
+      communityIdleGemini,
+      communityIdleGroq,
+      communityIdleOperationalKeys,
+      hasCommunityIdleFallback,
+      idleShareHours: IDLE_SHARE_HOURS,
       totalOperationalKeys,
       studentGeminiConfigured: cappedStudentGemini,
       studentGroqConfigured: cappedStudentGroq,

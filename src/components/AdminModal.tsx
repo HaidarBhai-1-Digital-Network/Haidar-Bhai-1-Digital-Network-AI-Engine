@@ -2702,12 +2702,12 @@ export function AdminModal({
                     </div>
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                        Daily Image Generation Cap (max 2 / user / day)
+                        Daily Image Generation Cap (max 50 / user / day)
                       </label>
                       <input
                         type="number"
                         min={0}
-                        max={2}
+                        max={50}
                         value={dailyImageLimit}
                         onChange={(e) => setDailyImageLimit(Number(e.target.value))}
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -2733,7 +2733,7 @@ export function AdminModal({
                             ['voiceInput', 'Voice Input (Speech-to-Text)'],
                             ['voiceResponses', 'AI Voice Responses (TTS)'],
                             ['imageUnderstanding', 'Image Understanding'],
-                            ['imageGeneration', 'AI Image Generation (2/day quota)'],
+                            ['imageGeneration', `AI Image Generation (${dailyImageLimit}/day quota)`],
                             ['requireStudentVerification', 'Student Purchase Verification (কোর্স/সফটওয়্যার যাচাই)'],
                             ['fileUploads', 'File Uploads & Document Analysis'],
                             ['webSearch', 'Web Search & External Tools'],

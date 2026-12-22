@@ -21,7 +21,7 @@ function hasConfiguredGeminiImageKey(ownerKey?: string, allowSharedFallback = tr
 export const imageQuotaService = {
   getStatus(subjectId: string, ownerKey?: string, allowSharedFallback = true): ImageQuotaStatus {
     const settings = storage.getSystemSettings();
-    const limit = Math.max(0, Math.min(2, settings.dailyImageLimit));
+    const limit = Math.max(0, Math.min(50, settings.dailyImageLimit));
     const usageDate = getUtcDateKey();
     const used = storage.getDailyImageUsage(subjectId, usageDate);
     const apiConfigured = hasConfiguredGeminiImageKey(ownerKey, allowSharedFallback);
@@ -55,7 +55,7 @@ export const imageQuotaService = {
         ok: false,
         statusCode: 503,
         error:
-          'ছবি তৈরি (AI Image Generation) বর্তমানে অ্যাডমিন প্যানেল থেকে বন্ধ রাখা হয়েছে।',
+          'ছবি তৈরি (AI Image Generation) সুবিধাটি বর্তমানে সাময়িকভাবে বন্ধ রাখা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
         quota: currentStatus,
       };
     }
@@ -66,12 +66,12 @@ export const imageQuotaService = {
         statusCode: allowSharedFallback ? 503 : 403,
         error: allowSharedFallback
           ? 'AI দিয়ে ছবি তৈরি করতে অন্তত ১টি সক্রিয় Gemini API Key প্রয়োজন (API Keys বাটনে Key যোগ করুন)।'
-          : 'ফ্রি স্টুডেন্ট প্ল্যানে AI ছবি তৈরি করতে আপনার নিজস্ব কমপক্ষে ১টি সক্রিয় Gemini API Key যোগ করুন (API Keys 5 + 5 বাটনে যান)।',
+          : 'ফ্রি স্টুডেন্ট প্ল্যানে AI ছবি তৈরি করতে আপনার নিজস্ব কমপক্ষে ১টি সক্রিয় Gemini API Key যুক্ত করুন (API Keys 5 + 5 বাটনে যান)। বর্তমানে কোনো শেয়ার্ড ফ্রি পুল কী সক্রিয় নেই।',
         quota: currentStatus,
       };
     }
 
-    const limit = Math.max(0, Math.min(2, settings.dailyImageLimit));
+    const limit = Math.max(0, Math.min(50, settings.dailyImageLimit));
     if (limit <= 0) {
       return {
         ok: false,

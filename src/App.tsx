@@ -12,8 +12,23 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AdminSupportWorkspace } from './components/AdminSupportWorkspace';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+
+const AdminSupportWorkspace = lazy(() =>
+  import('./components/AdminSupportWorkspace').then((m) => ({ default: m.AdminSupportWorkspace }))
+);
+const ApiKeySlotsPanel = lazy(() =>
+  import('./components/ApiKeySlotsPanel').then((m) => ({ default: m.ApiKeySlotsPanel }))
+);
+const CapabilitiesModal = lazy(() =>
+  import('./components/CapabilitiesModal').then((m) => ({ default: m.CapabilitiesModal }))
+);
+const InlineAiVoicePanel = lazy(() =>
+  import('./components/InlineAiVoicePanel').then((m) => ({ default: m.InlineAiVoicePanel }))
+);
+const StudentSupportBox = lazy(() =>
+  import('./components/StudentSupportBox').then((m) => ({ default: m.StudentSupportBox }))
+);
 
 function dedupeById<T extends { id: string }>(items: T[]): T[] {
   if (items.length <= 1) return items;
@@ -26,17 +41,13 @@ function dedupeById<T extends { id: string }>(items: T[]): T[] {
   }
   return out;
 }
-import { ApiKeySlotsPanel } from './components/ApiKeySlotsPanel';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
-import { CapabilitiesModal } from './components/CapabilitiesModal';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { CompanyLogoBadge } from './components/CompanyLogoBadge';
-import { InlineAiVoicePanel } from './components/InlineAiVoicePanel';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { LandingPage } from './components/LandingPage';
 import { PendingPaidApprovalGate } from './components/PendingPaidApprovalGate';
 import { Sidebar } from './components/Sidebar';
-import { StudentSupportBox } from './components/StudentSupportBox';
 import { ApiError, api, buildLiveSupportWebSocketUrl, streamChatMessage } from './lib/api';
 import {
   installAudioUnlockListeners,
@@ -280,16 +291,16 @@ export default function App() {
 
   const loadBootstrapData = useCallback(async () => {
     try {
-      const meRes = await api.getMe();
-      setUser(meRes.user);
-      setLatestPaidRequest(meRes.latestPaidRequest || null);
-      setNeedsAdminBootstrap(meRes.needsAdminBootstrap);
-
-      const [capRes, convRes, knowRes] = await Promise.all([
+      const [meRes, capRes, convRes, knowRes] = await Promise.all([
+        api.getMe(),
         api.getCapabilities(),
         api.listConversations(),
         api.getKnowledge().catch(() => null),
       ]);
+
+      setUser(meRes.user);
+      setLatestPaidRequest(meRes.latestPaidRequest || null);
+      setNeedsAdminBootstrap(meRes.needsAdminBootstrap);
 
       if (capRes.models.length > 0) {
         setModels(capRes.models);
@@ -298,8 +309,10 @@ export default function App() {
       setSelectedModel(capRes.defaultModel || 'gemini-4-hydrogen');
       setDefaultVoiceLanguage(capRes.defaultVoiceLanguage || 'bn');
       setVoiceEnabled(Boolean(capRes.voiceEnabled));
-      if (capRes.voiceEnabled) {
-        void prefetchWelcomeVoiceAudio();
+      if (capRes.voiceEnabled && typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          void prefetchWelcomeVoiceAudio();
+        }, 4000);
       }
       setImageUnderstandingEnabled(Boolean(capRes.imageUnderstandingEnabled));
       setImageQuota(capRes.imageQuota || null);
@@ -1402,34 +1415,42 @@ export default function App() {
   if (workspaceMode === 'admin' && canAccessSupportDesk && user) {
     return (
       <>
-        <AdminSupportWorkspace
-          user={user}
-          companyLogoUrl={knowledgeData?.companyProfile?.logoUrl || ''}
-          incomingCallFromLobby={incomingLiveCall}
-          ringingCall={ringingCall}
-          pendingAnswerCall={pendingAdminAnswerCall}
-          onConsumePendingAnswerCall={() => setPendingAdminAnswerCall(null)}
-          soundEnabled={adminSoundEnabled}
-          onToggleSound={toggleAdminSound}
-          onSilenceRingtone={silenceRingtone}
-          unreadActivityByKey={unreadActivityByKey}
-          onClearUnreadForKey={clearUnreadForKey}
-          latestActivity={latestStudentActivity}
-          activeRequestAlarm={activeRequestAlarm}
-          onDismissRequestAlarm={() => {
-            stopRequestAlarm();
-            setActiveRequestAlarm(null);
-          }}
-          pendingPaidRequestsCount={pendingPaidRequestsCount}
-          pendingStoreOrdersCount={pendingStoreOrdersCount}
-          pendingRequestsPulse={pendingRequestsPulse}
-          lobbyQueuePulse={lobbyQueuePulse}
-          initialSubView={adminSubView}
-          onExitAdmin={() => setWorkspaceMode('student')}
-          onLogout={handleLogout}
-          onSettingsUpdated={() => void loadBootstrapData()}
-          onAuthExpired={handleAdminAuthExpired}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-dvh w-full items-center justify-center bg-[#0B0F17] text-xs font-medium text-slate-300">
+              অ্যাডমিন প্যানেল লোড হচ্ছে…
+            </div>
+          }
+        >
+          <AdminSupportWorkspace
+            user={user}
+            companyLogoUrl={knowledgeData?.companyProfile?.logoUrl || ''}
+            incomingCallFromLobby={incomingLiveCall}
+            ringingCall={ringingCall}
+            pendingAnswerCall={pendingAdminAnswerCall}
+            onConsumePendingAnswerCall={() => setPendingAdminAnswerCall(null)}
+            soundEnabled={adminSoundEnabled}
+            onToggleSound={toggleAdminSound}
+            onSilenceRingtone={silenceRingtone}
+            unreadActivityByKey={unreadActivityByKey}
+            onClearUnreadForKey={clearUnreadForKey}
+            latestActivity={latestStudentActivity}
+            activeRequestAlarm={activeRequestAlarm}
+            onDismissRequestAlarm={() => {
+              stopRequestAlarm();
+              setActiveRequestAlarm(null);
+            }}
+            pendingPaidRequestsCount={pendingPaidRequestsCount}
+            pendingStoreOrdersCount={pendingStoreOrdersCount}
+            pendingRequestsPulse={pendingRequestsPulse}
+            lobbyQueuePulse={lobbyQueuePulse}
+            initialSubView={adminSubView}
+            onExitAdmin={() => setWorkspaceMode('student')}
+            onLogout={handleLogout}
+            onSettingsUpdated={() => void loadBootstrapData()}
+            onAuthExpired={handleAdminAuthExpired}
+          />
+        </Suspense>
         <AuthModal
           open={authModalOpen}
           onClose={() => setAuthModalOpen(false)}
@@ -1841,13 +1862,25 @@ export default function App() {
       {studentApiKeysOpen && (
         <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="mx-auto max-w-6xl">
-            <ApiKeySlotsPanel
-              key={user ? `user:${user.id}` : 'guest'}
-              scope="student"
-              fullPage={true}
-              onClose={() => setStudentApiKeysOpen(false)}
-              onKeysChanged={() => void loadBootstrapData()}
-            />
+            <Suspense
+              fallback={
+                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-400">
+                  API Keys প্যানেল লোড হচ্ছে…
+                </div>
+              }
+            >
+              <ApiKeySlotsPanel
+                key={user ? `user:${user.id}` : 'guest'}
+                scope="student"
+                fullPage={true}
+                isPaidOrStaff={Boolean(
+                  isStaffOrAdmin ||
+                    (user?.studentTier === 'paid' && user?.verificationStatus === 'verified')
+                )}
+                onClose={() => setStudentApiKeysOpen(false)}
+                onKeysChanged={() => void loadBootstrapData()}
+              />
+            </Suspense>
           </div>
         </main>
       )}
@@ -1940,20 +1973,28 @@ export default function App() {
               voiceAiCaption={voiceCaptions.aiText}
               voiceFooterNode={
                 voicePanelOpen ? (
-                  <InlineAiVoicePanel
-                    active={voicePanelOpen}
-                    compact={true}
-                    defaultLanguage={defaultVoiceLanguage}
-                    conversationId={activeConversationId}
-                    onConversationSync={handleVoiceConversationSync}
-                    onTranscriptChange={({ studentText, aiText }) => {
-                      setVoiceCaptions({ studentText, aiText });
-                    }}
-                    onClose={() => {
-                      setVoiceCaptions({ studentText: '', aiText: '' });
-                      setVoicePanelOpen(false);
-                    }}
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-center text-xs text-teal-800 dark:border-teal-800/60 dark:bg-teal-950/40 dark:text-teal-200">
+                        AI Voice চালু হচ্ছে…
+                      </div>
+                    }
+                  >
+                    <InlineAiVoicePanel
+                      active={voicePanelOpen}
+                      compact={true}
+                      defaultLanguage={defaultVoiceLanguage}
+                      conversationId={activeConversationId}
+                      onConversationSync={handleVoiceConversationSync}
+                      onTranscriptChange={({ studentText, aiText }) => {
+                        setVoiceCaptions({ studentText, aiText });
+                      }}
+                      onClose={() => {
+                        setVoiceCaptions({ studentText: '', aiText: '' });
+                        setVoicePanelOpen(false);
+                      }}
+                    />
+                  </Suspense>
                 ) : null
               }
             />
@@ -2073,21 +2114,29 @@ export default function App() {
 
           {/* Center Zone: Student Support Box */}
           <section className="order-1 flex min-w-0 flex-col lg:order-2 lg:h-full lg:min-h-0">
-            <StudentSupportBox
-              user={user}
-              activeConversationId={activeConversationId}
-              activeConversationTitle={activeConversation?.title}
-              voiceEnabled={voiceEnabled}
-              defaultVoiceLanguage={defaultVoiceLanguage}
-              incomingAcceptedCall={pendingAcceptedCall}
-              onConsumeAcceptedCall={() => setPendingAcceptedCall(null)}
-              onConversationSync={handleVoiceConversationSync}
-              onRequireAuth={() => setAuthModalOpen(true)}
-              onSessionStateChange={setLiveStatusInfo}
-              focusExpanded={studentLiveFocus}
-              onToggleFocusExpanded={() => setStudentLiveFocus((p) => !p)}
-              onScreenShareActiveChange={(active) => setStudentLiveFocus(active)}
-            />
+            <Suspense
+              fallback={
+                <div className="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white text-xs text-slate-500 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-400">
+                  লাইভ সাপোর্ট লোড হচ্ছে…
+                </div>
+              }
+            >
+              <StudentSupportBox
+                user={user}
+                activeConversationId={activeConversationId}
+                activeConversationTitle={activeConversation?.title}
+                voiceEnabled={voiceEnabled}
+                defaultVoiceLanguage={defaultVoiceLanguage}
+                incomingAcceptedCall={pendingAcceptedCall}
+                onConsumeAcceptedCall={() => setPendingAcceptedCall(null)}
+                onConversationSync={handleVoiceConversationSync}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onSessionStateChange={setLiveStatusInfo}
+                focusExpanded={studentLiveFocus}
+                onToggleFocusExpanded={() => setStudentLiveFocus((p) => !p)}
+                onScreenShareActiveChange={(active) => setStudentLiveFocus(active)}
+              />
+            </Suspense>
           </section>
 
           {/* Right Zone: সাপোর্ট তথ্য ও স্ট্যাটাস & Quick Resources */}
@@ -2423,11 +2472,15 @@ export default function App() {
         onAccepted={(u) => void handleInviteAccepted(u)}
       />
 
-      <CapabilitiesModal
-        open={capabilitiesModalOpen}
-        onClose={() => setCapabilitiesModalOpen(false)}
-        currentUser={user}
-      />
+      {capabilitiesModalOpen && (
+        <Suspense fallback={null}>
+          <CapabilitiesModal
+            open={capabilitiesModalOpen}
+            onClose={() => setCapabilitiesModalOpen(false)}
+            currentUser={user}
+          />
+        </Suspense>
+      )}
 
       {/* Non-modal Student Incoming Call Banner (when Support Officer calls Student) */}
       {workspaceMode === 'student' && studentIncomingCall && (
