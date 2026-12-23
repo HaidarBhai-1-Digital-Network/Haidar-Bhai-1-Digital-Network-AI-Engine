@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
+import { copyWithToast } from '../lib/toast';
 import type { AdminSecurityStatus, EmailDeliveryMode, User } from '../types';
 
 interface AdminSecurityTabProps {
@@ -75,19 +76,23 @@ export function AdminSecurityTab({
     setFromEmail(s.fromEmail || '');
   }, []);
 
-  const loadSecurityStatus = useCallback(async () => {
+  const loadSecurityStatus = useCallback(async (isManual = false) => {
     if (!isSuperAdmin) return;
     setLoadingStatus(true);
+    const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
     try {
-      const data = await api.getAdminSecurityStatus();
+      const [data] = await Promise.all([api.getAdminSecurityStatus(), minSpin]);
       setStatus(data);
       hydrateEmailForm(data);
+      if (isManual) {
+        onNotice('নিরাপত্তা স্ট্যাটাস রিফ্রেশ হয়েছে!');
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'নিরাপত্তা তথ্য লোড করা যায়নি।');
     } finally {
       setLoadingStatus(false);
     }
-  }, [hydrateEmailForm, isSuperAdmin, onError]);
+  }, [hydrateEmailForm, isSuperAdmin, onError, onNotice]);
 
   useEffect(() => {
     void loadSecurityStatus();
@@ -223,12 +228,10 @@ export function AdminSecurityTab({
 
   const handleCopyCode = async () => {
     if (!generatedCodeOnce) return;
-    try {
-      await navigator.clipboard.writeText(generatedCodeOnce);
+    const ok = await copyWithToast(generatedCodeOnce, 'রিকভারি কোড কপি হয়েছে!');
+    if (ok) {
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      onError('ক্লিপবোর্ডে কপি করা যায়নি। অনুগ্রহ করে কোডটি ম্যানুয়ালি কপি করে রাখুন।');
     }
   };
 
@@ -257,8 +260,9 @@ export function AdminSecurityTab({
               </span>
               <button
                 type="button"
-                onClick={() => void loadSecurityStatus()}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                disabled={loadingStatus}
+                onClick={() => void loadSecurityStatus(true)}
+                className="text-slate-400 hover:text-slate-700 disabled:opacity-50 dark:hover:text-slate-200"
                 title="Refresh security status"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { toast } from '../lib/toast';
 import {
   KNOWLEDGE_CATEGORIES,
   SOFTWARE_RESOURCE_CATEGORIES,
@@ -367,6 +368,7 @@ export function AdminModal({
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
+    toast.success(msg);
     if (noticeTimerRef.current !== null) {
       window.clearTimeout(noticeTimerRef.current);
     }
@@ -375,6 +377,12 @@ export function AdminModal({
       setNotice(null);
     }, 2800);
   }, []);
+
+  useEffect(() => {
+    if (error) {
+      toast.error(error);
+    }
+  }, [error]);
 
   // Company & Creator profile state
   const [companyName, setCompanyName] = useState('Haidar Bhai 1 Digital Network');
@@ -2671,10 +2679,10 @@ export function AdminModal({
                         label: 'Tools & Resources',
                         val: overview.analytics.totalResources ?? overview.softwareResources?.length ?? 0,
                       },
-                    ].map((stat) => (
+                    ].map((stat, idx) => (
                       <div
                         key={stat.label}
-                        className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800"
+                        className={`hb-card-anim hb-stagger-${Math.min(idx + 1, 8)} rounded-xl border border-slate-200 p-3.5 dark:border-slate-800`}
                       >
                         <div className="text-xs text-slate-500 dark:text-slate-400">
                           {stat.label}

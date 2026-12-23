@@ -248,11 +248,12 @@ export function SoftwareStoreAdminTab({
   );
 
   const loadData = useCallback(
-    async (preferredItemId?: string) => {
+    async (preferredItemId?: string, isManual = false) => {
       setLoading(true);
       onError(null);
+      const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
       try {
-        const res = await api.getAdminSoftwareStore('all');
+        const [res] = await Promise.all([api.getAdminSoftwareStore('all'), minSpin]);
         setItems(res.items || []);
         setOrders(res.orders || []);
         onPendingCountChange?.(
@@ -272,13 +273,18 @@ export function SoftwareStoreAdminTab({
         } else {
           hydrateDraft(null);
         }
+        if (isManual) {
+          onNotice(
+            `সফটওয়্যার স্টোর রিফ্রেশ হয়েছে (${(res.items || []).length}টি কার্ড, ${(res.orders || []).length}টি অর্ডার)।`
+          );
+        }
       } catch (err) {
         onError(err instanceof Error ? err.message : 'সফটওয়্যার স্টোর ডাটা লোড করা যায়নি।');
       } finally {
         setLoading(false);
       }
     },
-    [hydrateDraft, onError, onPendingCountChange, selectedItemId]
+    [hydrateDraft, onError, onNotice, onPendingCountChange, selectedItemId]
   );
 
   useEffect(() => {
@@ -566,12 +572,12 @@ export function SoftwareStoreAdminTab({
 
         <button
           type="button"
-          onClick={() => void loadData()}
+          onClick={() => void loadData(undefined, true)}
           disabled={loading}
           className="hb-btn-anim inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>রিফ্রেশ</span>
+          <span>{loading ? 'রিফ্রেশ হচ্ছে…' : 'রিফ্রেশ'}</span>
         </button>
       </div>
 

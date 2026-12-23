@@ -79,12 +79,14 @@ export function VerifiedBuyersTab({
   const [bulkText, setBulkText] = useState('');
 
   const loadBuyers = useCallback(
-    async (query?: string) => {
+    async (query?: string, isManual = false) => {
       setLoading(true);
+      const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
       try {
         const [buyersRes, requestsRes] = await Promise.all([
           api.listVerifiedStudents(query),
           api.listPaidVerificationRequests(),
+          minSpin,
         ]);
         setBuyers(buyersRes.buyers);
         setWebhookConfigured(buyersRes.webhookConfigured);
@@ -92,13 +94,18 @@ export function VerifiedBuyersTab({
         setPaidRequests(requestsRes.requests);
         setPendingCount(requestsRes.pendingCount);
         onPendingCountChange?.(requestsRes.pendingCount);
+        if (isManual) {
+          onNotice(
+            `তালিকা রিফ্রেশ হয়েছে (${buyersRes.buyers.length} জন ক্রেতা, ${requestsRes.pendingCount}টি পেন্ডিং)।`
+          );
+        }
       } catch (err) {
         onError(err instanceof Error ? err.message : 'Failed to load verified buyers.');
       } finally {
         setLoading(false);
       }
     },
-    [onError, onPendingCountChange]
+    [onError, onNotice, onPendingCountChange]
   );
 
   useEffect(() => {
@@ -266,7 +273,7 @@ export function VerifiedBuyersTab({
     <div className="space-y-5">
       {/* Status Overview Banner */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+        <div className="hb-card-anim hb-stagger-1 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Pending Approvals</div>
           <div
             className={`mt-1 flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums ${
@@ -279,7 +286,7 @@ export function VerifiedBuyersTab({
             <span>{pendingCount}</span>
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+        <div className="hb-card-anim hb-stagger-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Registration Guard</div>
           <div
             className={`mt-1 flex items-center gap-1.5 text-xs font-semibold ${
@@ -292,13 +299,13 @@ export function VerifiedBuyersTab({
             <span>{requireStudentVerification ? 'Strict Admin Approval' : 'Admin Approval'}</span>
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+        <div className="hb-card-anim hb-stagger-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Active Buyers</div>
           <div className="mt-1 font-mono text-lg font-semibold text-slate-900 tabular-nums dark:text-slate-100">
             {activeCount}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+        <div className="hb-card-anim hb-stagger-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Course / Software</div>
           <div className="mt-1 font-mono text-lg font-semibold text-teal-700 tabular-nums dark:text-teal-400">
             {courseCount} / {softwareCount}
@@ -359,7 +366,7 @@ export function VerifiedBuyersTab({
               return (
                 <div
                   key={reqItem.id}
-                  className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-[#111827]"
+                  className="hb-card-anim flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-[#111827]"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -677,11 +684,12 @@ export function VerifiedBuyersTab({
           </div>
           <button
             type="button"
-            onClick={() => void loadBuyers(search)}
-            className="hb-btn-anim inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-3 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+            disabled={loading}
+            onClick={() => void loadBuyers(search, true)}
+            className="hb-btn-anim inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-3 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{loading ? 'Refreshing…' : 'Refresh'}</span>
           </button>
         </div>
 

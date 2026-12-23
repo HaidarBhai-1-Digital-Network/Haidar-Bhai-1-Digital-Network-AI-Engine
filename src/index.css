@@ -177,56 +177,246 @@
   background: rgba(100, 116, 139, 0.45);
 }
 
-/* Smooth, accessible Admin Panel button animations (150ms–220ms) */
-.hb-btn-anim {
+/* Smooth, accessible button, card & modal animations across the entire site */
+@keyframes hb-card-enter {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes hb-modal-pop {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.965;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes hb-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hb-soft-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+/* Modal & dialog entrances */
+.fixed.inset-0:not(.pointer-events-none) {
+  animation: hb-backdrop-in 180ms ease-out backwards;
+}
+
+[role="dialog"] {
+  animation: hb-modal-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Universal tactile animations for EVERY button across the website */
+button:not(:disabled):not([data-no-anim]),
+a.hb-btn-anim,
+label.hb-btn-anim {
   transition:
-    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    translate 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms ease,
     border-color 180ms ease,
     color 180ms ease,
-    box-shadow 180ms ease,
+    box-shadow 200ms ease,
+    filter 180ms ease,
     opacity 150ms ease;
-  will-change: transform;
 }
 
-.hb-btn-anim .hb-btn-icon {
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+.hb-btn-anim {
+  will-change: translate, scale;
+}
+
+.hb-btn-anim .hb-btn-icon,
+button:not(:disabled) > svg {
+  transition:
+    scale 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (hover: hover) {
-  .hb-btn-anim:not(:disabled):hover {
-    transform: translateY(-1px) scale(1.02);
-    box-shadow: 0 4px 12px -3px rgba(15, 23, 42, 0.2);
+  button:not(:disabled):not([data-no-anim]):not([class*="translate-y-1/2"]):hover {
+    translate: 0 -1.5px;
+    scale: 1.015;
+    filter: brightness(1.035);
+    box-shadow: 0 5px 14px -5px rgba(15, 23, 42, 0.24);
   }
 
-  .dark .hb-btn-anim:not(:disabled):hover {
-    box-shadow: 0 4px 14px -3px rgba(0, 0, 0, 0.45);
+  .dark button:not(:disabled):not([data-no-anim]):not([class*="translate-y-1/2"]):hover {
+    box-shadow: 0 6px 16px -5px rgba(0, 0, 0, 0.5);
   }
 
-  .hb-btn-anim:not(:disabled):hover .hb-btn-icon {
-    transform: translateY(-1px) scale(1.06);
+  button:not(:disabled):not([data-no-anim])[class*="translate-y-1/2"]:hover {
+    scale: 1.08;
+  }
+
+  .hb-btn-anim:not(:disabled):not([class*="translate-y-1/2"]):hover {
+    translate: 0 -2px;
+    scale: 1.025;
+    filter: brightness(1.05);
+    box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.28);
+  }
+
+  .dark .hb-btn-anim:not(:disabled):not([class*="translate-y-1/2"]):hover {
+    box-shadow: 0 8px 22px -6px rgba(0, 0, 0, 0.58);
+  }
+
+  .hb-btn-anim:not(:disabled):hover .hb-btn-icon,
+  button:not(:disabled):not([data-no-anim]):hover > svg:not(.animate-spin) {
+    scale: 1.08;
   }
 }
 
-.hb-btn-anim:not(:disabled):active {
-  transform: scale(0.97);
+button:not(:disabled):not([data-no-anim]):not([class*="translate-y-1/2"]):active,
+a.hb-btn-anim:active,
+label.hb-btn-anim:active {
+  translate: 0 0;
+  scale: 0.96;
+}
+
+button:not(:disabled):not([data-no-anim])[class*="translate-y-1/2"]:active {
+  scale: 0.92;
 }
 
 .hb-btn-active-glow {
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hb-btn-anim,
-  .hb-btn-anim .hb-btn-icon {
-    transition-duration: 0.01ms !important;
-    transform: none !important;
+/* Smooth animated cards (entrance + hover lift + icon/image response) */
+.hb-card-anim {
+  animation: hb-card-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transition:
+    translate 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease;
+}
+
+.hb-card-anim .hb-card-icon {
+  transition:
+    scale 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    rotate 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hb-card-anim .hb-card-img {
+  transition: scale 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hb-card-float {
+  animation:
+    hb-card-enter 520ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    hb-soft-float 6s ease-in-out 550ms infinite;
+}
+
+@media (hover: hover) {
+  .hb-card-anim:hover {
+    translate: 0 -4px;
+    scale: 1.008;
+    box-shadow: 0 14px 28px -12px rgba(15, 23, 42, 0.24);
   }
 
-  .hb-btn-anim:not(:disabled):hover,
-  .hb-btn-anim:not(:disabled):active,
-  .hb-btn-anim:not(:disabled):hover .hb-btn-icon {
-    transform: none !important;
+  .dark .hb-card-anim:hover {
+    box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.62);
+  }
+
+  .hb-card-anim:hover .hb-card-icon {
+    scale: 1.1;
+    rotate: -3deg;
+  }
+
+  .hb-card-anim:hover .hb-card-img {
+    scale: 1.05;
+  }
+
+  .hb-card-float:hover {
+    animation-play-state: paused;
   }
 }
 
+.hb-stagger-1 { animation-delay: 40ms; }
+.hb-stagger-2 { animation-delay: 85ms; }
+.hb-stagger-3 { animation-delay: 130ms; }
+.hb-stagger-4 { animation-delay: 175ms; }
+.hb-stagger-5 { animation-delay: 220ms; }
+.hb-stagger-6 { animation-delay: 265ms; }
+.hb-stagger-7 { animation-delay: 310ms; }
+.hb-stagger-8 { animation-delay: 355ms; }
+
+@keyframes hb-toast-in {
+  from {
+    opacity: 0;
+    translate: 24px -6px;
+    scale: 0.94;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes hb-toast-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.hb-toast-enter {
+  animation: hb-toast-in 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.hb-toast-progress {
+  animation-name: hb-toast-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a.hb-btn-anim,
+  label.hb-btn-anim,
+  .hb-btn-anim,
+  .hb-btn-anim .hb-btn-icon,
+  .hb-card-anim,
+  .hb-card-anim .hb-card-icon,
+  .hb-card-anim .hb-card-img,
+  .hb-card-float,
+  .hb-toast-enter,
+  .hb-toast-progress,
+  [role="dialog"],
+  .fixed.inset-0 {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+    translate: none !important;
+    scale: none !important;
+  }
+}

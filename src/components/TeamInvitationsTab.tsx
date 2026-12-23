@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../lib/api';
+import { copyWithToast, toast } from '../lib/toast';
 import type {
   EmailProviderStatus,
   InvitationStatus,
@@ -115,13 +116,19 @@ export function TeamInvitationsTab({
     onErrorRef.current = onError;
   }, [onError]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (isManual = false) => {
     setLoading(true);
+    const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
     try {
-      const res = await api.listInvitations();
+      const [res] = await Promise.all([api.listInvitations(), minSpin]);
       setInvitations(res.invitations);
       setStaffUsers(res.staffUsers);
       setEmailStatus(res.emailProviderStatus);
+      if (isManual) {
+        toast.success(
+          `টিম তালিকা রিফ্রেশ হয়েছে (${res.staffUsers.length} জন সদস্য, ${res.invitations.length}টি ইনভাইট)।`
+        );
+      }
     } catch (err) {
       onErrorRef.current(err instanceof Error ? err.message : 'Failed to load team and invitations.');
     } finally {
@@ -376,11 +383,12 @@ export function TeamInvitationsTab({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadData()}
-            className="hb-btn-anim inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60 whitespace-nowrap"
+            disabled={loading}
+            onClick={() => void loadData(true)}
+            className="hb-btn-anim inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60 whitespace-nowrap"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{loading ? 'Refreshing…' : 'Refresh'}</span>
           </button>
 
           <button
@@ -404,10 +412,10 @@ export function TeamInvitationsTab({
           { label: 'Pending Invitations', val: counts.pendingInvites },
           { label: 'Resend Required', val: counts.resendRequired },
           { label: 'Deactivated Members', val: counts.deactivated },
-        ].map((item) => (
+        ].map((item, idx) => (
           <div
             key={item.label}
-            className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900/40"
+            className={`hb-card-anim hb-stagger-${Math.min(idx + 1, 8)} rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900/40`}
           >
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
               {item.label}
@@ -955,12 +963,13 @@ export function TeamInvitationsTab({
               <button
                 type="button"
                 onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(manualLinkInfo.url);
+                  const ok = await copyWithToast(
+                    manualLinkInfo.url,
+                    'ওয়ান-টাইম ইনভাইট লিংক কপি হয়েছে!'
+                  );
+                  if (ok) {
                     setCopiedManualLink(true);
                     window.setTimeout(() => setCopiedManualLink(false), 2000);
-                  } catch {
-                    onError('Clipboard copy failed in this browser frame. Please copy the link manually above.');
                   }
                 }}
                 className="hb-btn-anim inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-teal-600 to-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:from-teal-500 hover:to-emerald-500"

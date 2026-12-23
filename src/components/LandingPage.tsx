@@ -163,7 +163,7 @@ export function LandingPage({
 
           {/* Right Column: Dark Framed Student Dashboard Preview */}
           <div className="lg:col-span-6">
-            <div className="relative rounded-2xl border border-slate-700/80 bg-[#0B111C]/95 p-2 shadow-2xl shadow-emerald-950/40">
+            <div className="hb-card-anim hb-card-float relative rounded-2xl border border-slate-700/80 bg-[#0B111C]/95 p-2 shadow-2xl shadow-emerald-950/40 hover:border-emerald-500/45">
               <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17]">
                 {/* Preview Top Bar */}
                 <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-[#111827] px-3 py-2">
@@ -278,8 +278,8 @@ export function LandingPage({
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-emerald-500/35 bg-gradient-to-b from-emerald-950/35 to-[#0D131F] p-5 transition-colors hover:border-emerald-400/60">
-              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
+            <div className="hb-card-anim hb-stagger-1 rounded-2xl border border-emerald-500/35 bg-gradient-to-b from-emerald-950/35 to-[#0D131F] p-5 hover:border-emerald-400/70">
+              <div className="hb-card-icon inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
                 <MessageSquare className="h-5 w-5" />
               </div>
               <h3 className="mt-4 font-display text-sm font-bold text-white">
@@ -290,8 +290,8 @@ export function LandingPage({
               </p>
             </div>
 
-            <div className="rounded-2xl border border-blue-500/35 bg-gradient-to-b from-blue-950/35 to-[#0D131F] p-5 transition-colors hover:border-blue-400/60">
-              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/40 bg-blue-500/15 text-blue-400">
+            <div className="hb-card-anim hb-stagger-2 rounded-2xl border border-blue-500/35 bg-gradient-to-b from-blue-950/35 to-[#0D131F] p-5 hover:border-blue-400/70">
+              <div className="hb-card-icon inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/40 bg-blue-500/15 text-blue-400">
                 <Headphones className="h-5 w-5" />
               </div>
               <h3 className="mt-4 font-display text-sm font-bold text-white">
@@ -302,8 +302,8 @@ export function LandingPage({
               </p>
             </div>
 
-            <div className="rounded-2xl border border-cyan-500/35 bg-gradient-to-b from-cyan-950/35 to-[#0D131F] p-5 transition-colors hover:border-cyan-400/60">
-              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/15 text-cyan-400">
+            <div className="hb-card-anim hb-stagger-3 rounded-2xl border border-cyan-500/35 bg-gradient-to-b from-cyan-950/35 to-[#0D131F] p-5 hover:border-cyan-400/70">
+              <div className="hb-card-icon inline-flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/15 text-cyan-400">
                 <BookOpen className="h-5 w-5" />
               </div>
               <h3 className="mt-4 font-display text-sm font-bold text-white">
@@ -314,8 +314,8 @@ export function LandingPage({
               </p>
             </div>
 
-            <div className="rounded-2xl border border-violet-500/35 bg-gradient-to-b from-violet-950/35 to-[#0D131F] p-5 transition-colors hover:border-violet-400/60">
-              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-violet-500/40 bg-violet-500/15 text-violet-400">
+            <div className="hb-card-anim hb-stagger-4 rounded-2xl border border-violet-500/35 bg-gradient-to-b from-violet-950/35 to-[#0D131F] p-5 hover:border-violet-400/70">
+              <div className="hb-card-icon inline-flex h-10 w-10 items-center justify-center rounded-xl border border-violet-500/40 bg-violet-500/15 text-violet-400">
                 <Package className="h-5 w-5" />
               </div>
               <h3 className="mt-4 font-display text-sm font-bold text-white">
@@ -343,7 +343,7 @@ export function LandingPage({
 
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
             {/* Free Student / Company Intro Card */}
-            <div className="flex flex-col justify-between rounded-2xl border border-amber-500/30 bg-[#0D131F] p-6">
+            <div className="hb-card-anim hb-stagger-2 flex flex-col justify-between rounded-2xl border border-amber-500/30 bg-[#0D131F] p-6 hover:border-amber-400/60">
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
@@ -399,7 +399,7 @@ export function LandingPage({
             </div>
 
             {/* Paid Student / Premium Support Card */}
-            <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/45 bg-gradient-to-b from-emerald-950/35 to-[#0D131F] p-6 shadow-lg shadow-emerald-950/30">
+            <div className="hb-card-anim hb-stagger-3 flex flex-col justify-between rounded-2xl border border-emerald-500/45 bg-gradient-to-b from-emerald-950/35 to-[#0D131F] p-6 shadow-lg shadow-emerald-950/30 hover:border-emerald-400/75">
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
@@ -508,7 +508,7 @@ export function LandingPage({
                   {courses.map((course) => (
                     <div
                       key={course.id}
-                      className="rounded-xl border border-slate-800 bg-slate-900/70 p-4"
+                      className="hb-card-anim rounded-xl border border-slate-800 bg-slate-900/70 p-4 hover:border-slate-600"
                     >
                       <h3 className="font-display text-sm font-bold text-white">{course.name}</h3>
                       {course.introduction && (

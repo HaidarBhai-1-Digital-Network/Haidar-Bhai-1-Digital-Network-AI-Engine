@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { toast } from '../lib/toast';
 import type { LiveSupportSession, OfficerAvailability, User } from '../types';
 
 interface LiveSupportAdminTabProps {
@@ -184,21 +185,28 @@ export function LiveSupportAdminTab({
   );
 
   const loadAll = useCallback(
-    async (silent = false) => {
+    async (silent = false, isManual = false) => {
       if (!silent) setLoading(true);
       else setRefreshing(true);
+      const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
       try {
         const [sessRes, setRes] = await Promise.all([
           api.getAdminLiveSupportSessions(filter, 80),
           isSuperAdmin ? api.getAdminLiveSupportSettings() : Promise.resolve(null),
+          minSpin,
         ]);
         setSessions(sessRes.sessions);
         setOfficers(sessRes.officers);
         if (setRes?.settings && !settingsDirtyRef.current) {
           hydratePolicyFields(setRes.settings);
         }
+        if (isManual) {
+          toast.success(
+            `লাইভ সাপোর্ট রিফ্রেশ হয়েছে (${sessRes.sessions.length}টি সেশন, ${sessRes.officers.length} জন অফিসার)।`
+          );
+        }
       } catch (err) {
-        if (!silent) {
+        if (!silent || isManual) {
           onErrorRef.current(err instanceof Error ? err.message : 'Failed to load live support overview.');
         }
       } finally {
@@ -327,12 +335,12 @@ export function LiveSupportAdminTab({
           </div>
           <button
             type="button"
-            onClick={() => void loadAll(true)}
+            onClick={() => void loadAll(true, true)}
             disabled={refreshing}
             className="hb-btn-anim inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-2.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
           </button>
         </div>
 

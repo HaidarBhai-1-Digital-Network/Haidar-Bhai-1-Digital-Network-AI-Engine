@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { toast } from '../lib/toast';
 import type { LiveSupportMode, LiveSupportSession } from '../types';
 
 interface StudentLiveSupportModalProps {
@@ -132,14 +133,16 @@ export function StudentLiveSupportModal({
   ]);
   const [issueSummary, setIssueSummary] = useState('');
 
-  const loadData = useCallback(async (silent = false) => {
+  const loadData = useCallback(async (silent = false, isManual = false) => {
     if (!silent) setLoading(true);
     else setRefreshing(true);
     setError(null);
+    const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
     try {
       const [avail, hist] = await Promise.all([
         api.getLiveSupportAvailability(),
         api.getLiveSupportHistory(),
+        minSpin,
       ]);
       setAvailability({
         availableOfficersCount: avail.availableOfficersCount,
@@ -148,8 +151,19 @@ export function StudentLiveSupportModal({
       setActiveSession(hist.activeSession);
       setRecentSessions(hist.sessions.slice(0, 5));
       setConfirmingCancel(false);
+      if (isManual) {
+        toast.success(
+          avail.availableOfficersCount > 0
+            ? `রিফ্রেশ হয়েছে (${avail.availableOfficersCount} জন অফিসার অনলাইনে আছেন)।`
+            : 'রিফ্রেশ হয়েছে (এই মুহূর্তে কোনো অফিসার অনলাইনে নেই)।'
+        );
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Live support status could not be loaded.');
+      const msg = err instanceof Error ? err.message : 'Live support status could not be loaded.';
+      setError(msg);
+      if (isManual) {
+        toast.error(msg);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -248,13 +262,13 @@ export function StudentLiveSupportModal({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => void loadData(true)}
+              onClick={() => void loadData(true, true)}
               disabled={loading || refreshing}
               className="hb-btn-anim inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/90 px-2.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
               title="অফিসার স্ট্যাটাস রিফ্রেশ করুন"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">রিফ্রেশ</span>
+              <span className="hidden sm:inline">{refreshing ? 'রিফ্রেশ হচ্ছে…' : 'রিফ্রেশ'}</span>
             </button>
             <button
               type="button"

@@ -225,7 +225,7 @@ export function CompanyKnowledgeModal({
               </div>
 
               {activeCourse && (
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-200 dark:border-slate-800 dark:divide-slate-800">
+                <div className="hb-card-anim rounded-xl border border-slate-200 divide-y divide-slate-200 dark:border-slate-800 dark:divide-slate-800">
                   <div className="p-4 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -368,7 +368,7 @@ export function CompanyKnowledgeModal({
               </div>
 
               {activeResource ? (
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-200 dark:border-slate-800 dark:divide-slate-800">
+                <div className="hb-card-anim rounded-xl border border-slate-200 divide-y divide-slate-200 dark:border-slate-800 dark:divide-slate-800">
                   <div className="p-4 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -441,7 +441,7 @@ export function CompanyKnowledgeModal({
               )}
             </div>
           ) : sectionTab === 'identity' && profile ? (
-            <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+            <div className="hb-card-anim divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
               {(
                 [
                   ['Official Organization Name', profile.companyName],

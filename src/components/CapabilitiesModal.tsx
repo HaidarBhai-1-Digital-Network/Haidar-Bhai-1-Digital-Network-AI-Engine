@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent, type SyntheticEvent } from 'react';
 import { api } from '../lib/api';
+import { copyWithToast, toast } from '../lib/toast';
 import type {
   SoftwareStorePaymentSettings,
   SoftwareStorePublicItem,
@@ -146,18 +147,31 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
   const [folderFilesByKey, setFolderFilesByKey] = useState<
     Record<string, Array<{ fileName: string; downloadUrl: string }>>
   >({});
+  const [startedParts, setStartedParts] = useState<Record<string, boolean>>({});
+  const [autoDownloadStatus, setAutoDownloadStatus] = useState<
+    Record<string, { started: number; total: number; done: boolean }>
+  >({});
+  const [expandedPartsByKey, setExpandedPartsByKey] = useState<Record<string, boolean>>({});
 
-  const loadStore = useCallback(async () => {
+  const loadStore = useCallback(async (isManual = false) => {
     setLoading(true);
     setError(null);
+    const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
     try {
-      const res = await api.getSoftwareStoreItems();
+      const [res] = await Promise.all([api.getSoftwareStoreItems(), minSpin]);
       setItems(res.items || []);
       if (res.paymentSettings) {
         setPaymentSettings(res.paymentSettings);
       }
+      if (isManual) {
+        toast.success(`তালিকা রিফ্রেশ হয়েছে (${(res.items || []).length}টি সফটওয়্যার)।`);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'সফটওয়্যার তালিকা লোড করা যায়নি।');
+      const msg = err instanceof Error ? err.message : 'সফটওয়্যার তালিকা লোড করা যায়নি।';
+      setError(msg);
+      if (isManual) {
+        toast.error(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -218,12 +232,13 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
   };
 
   const handleCopyBkash = async () => {
-    try {
-      await navigator.clipboard.writeText(paymentSettings.bkashNumber);
+    const ok = await copyWithToast(
+      paymentSettings.bkashNumber,
+      `bKash নম্বর কপি হয়েছে: ${paymentSettings.bkashNumber}`
+    );
+    if (ok) {
       setCopiedBkash(true);
       window.setTimeout(() => setCopiedBkash(false), 2000);
-    } catch {
-      // Clipboard fallback ignored cleanly
     }
   };
 
@@ -301,6 +316,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
         return;
       }
       triggerBrowserFileDownload(safeUrl);
+      setStartedParts((prev) => ({ ...prev, [partKey]: true }));
     } catch {
       setDownloadErrors((prev) => ({
         ...prev,
@@ -321,6 +337,12 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
       return;
     }
     setDownloadingKey(key);
+    setAutoDownloadStatus((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     setDownloadErrors((prev) => {
       if (!prev[key]) return prev;
       const next = { ...prev };
@@ -343,10 +365,44 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
           const singleSafe = resolveSafeDownloadHref(single.downloadUrl);
           if (singleSafe) {
             triggerBrowserFileDownload(singleSafe);
+          } else {
+            setDownloadErrors((prev) => ({
+              ...prev,
+              [key]: 'ফাইলটি বর্তমানে প্রস্তুত নয়। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+            }));
           }
           return;
         }
-        setFolderFilesByKey((prev) => ({ ...prev, [key]: check.files! }));
+        const files = check.files;
+        setFolderFilesByKey((prev) => ({ ...prev, [key]: files }));
+        let startedCount = 0;
+        for (let i = 0; i < files.length; i += 1) {
+          const part = files[i];
+          const safePartUrl = resolveSafeDownloadHref(part.downloadUrl);
+          if (!safePartUrl) continue;
+          startedCount += 1;
+          setAutoDownloadStatus((prev) => ({
+            ...prev,
+            [key]: { started: startedCount, total: files.length, done: false },
+          }));
+          triggerBrowserFileDownload(safePartUrl);
+          const partKey = key === 'verify' ? `verify:${i}` : `${key}:part:${i}`;
+          setStartedParts((prev) => ({ ...prev, [partKey]: true }));
+          if (i < files.length - 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 700));
+          }
+        }
+        if (startedCount === 0) {
+          setDownloadErrors((prev) => ({
+            ...prev,
+            [key]: 'ফাইলগুলো বর্তমানে প্রস্তুত নয়। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+          }));
+          return;
+        }
+        setAutoDownloadStatus((prev) => ({
+          ...prev,
+          [key]: { started: startedCount, total: startedCount, done: true },
+        }));
         return;
       }
       const rawName = (check.fileName || fallbackTitle || 'software-download.zip')
@@ -368,6 +424,30 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
   const handleVerifyAccess = async (e: FormEvent) => {
     e.preventDefault();
     setVerifyFeedback(null);
+    setFolderFilesByKey((prev) => {
+      if (!prev.verify) return prev;
+      const next = { ...prev };
+      delete next.verify;
+      return next;
+    });
+    setAutoDownloadStatus((prev) => {
+      if (!prev.verify) return prev;
+      const next = { ...prev };
+      delete next.verify;
+      return next;
+    });
+    setExpandedPartsByKey((prev) => {
+      if (!prev.verify) return prev;
+      const next = { ...prev };
+      delete next.verify;
+      return next;
+    });
+    setDownloadErrors((prev) => {
+      if (!prev.verify) return prev;
+      const next = { ...prev };
+      delete next.verify;
+      return next;
+    });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(verifyEmail.trim())) {
       setVerifyFeedback({ type: 'error', message: 'সঠিক ইমেইল ঠিকানা দিন।' });
       return;
@@ -467,13 +547,13 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
 
             <button
               type="button"
-              onClick={() => void loadStore()}
+              onClick={() => void loadStore(true)}
               disabled={loading}
               className="hb-btn-anim inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/90 px-2.5 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300"
               title="স্ট্যাটাস রিফ্রেশ করুন"
             >
               <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">রিফ্রেশ</span>
+              <span className="hidden sm:inline">{loading ? 'রিফ্রেশ হচ্ছে…' : 'রিফ্রেশ'}</span>
             </button>
 
             <button
@@ -557,7 +637,18 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                     {downloadingKey === 'verify' ? (
                       <>
                         <RefreshCw className="h-3 w-3 animate-spin" />
-                        <span>যাচাই হচ্ছে…</span>
+                        <span>
+                          {autoDownloadStatus.verify && !autoDownloadStatus.verify.done
+                            ? `শুরু হচ্ছে… (${autoDownloadStatus.verify.started}/${autoDownloadStatus.verify.total})`
+                            : 'যাচাই হচ্ছে…'}
+                        </span>
+                      </>
+                    ) : autoDownloadStatus.verify?.done ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        <span>
+                          {autoDownloadStatus.verify.total}টি ফাইল শুরু হয়েছে · আবার ডাউনলোড
+                        </span>
                       </>
                     ) : (
                       <>
@@ -567,43 +658,77 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                     )}
                   </button>
                 )}
-                {folderFilesByKey.verify && folderFilesByKey.verify.length > 0 && (
-                  <div className="w-full space-y-1.5 rounded-lg border border-emerald-200 bg-white/80 p-2 dark:border-emerald-800/50 dark:bg-slate-900/70">
-                    <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                      মোট {folderFilesByKey.verify.length}টি ফাইল রয়েছে — একে একে ডাউনলোড করুন:
+                {folderFilesByKey.verify && folderFilesByKey.verify.length >= 2 && (
+                  <div className="w-full space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] leading-snug text-emerald-800/90 dark:text-emerald-300/90">
+                      <span>
+                        সবগুলো ফাইল না এলে ব্রাউজারে Multiple Downloads &lsquo;Allow&rsquo; করে আবার ক্লিক করুন।
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedPartsByKey((prev) => ({ ...prev, verify: !prev.verify }))
+                        }
+                        className="shrink-0 font-semibold underline decoration-emerald-500/60 underline-offset-2 hover:text-emerald-950 dark:hover:text-emerald-100"
+                      >
+                        {expandedPartsByKey.verify
+                          ? 'লুকান'
+                          : `আলাদা পার্ট দেখুন (${folderFilesByKey.verify.length})`}
+                      </button>
                     </div>
-                    {folderFilesByKey.verify.map((part, idx) => {
-                      const partKey = `verify:${idx}`;
-                      return (
-                        <div key={partKey} className="space-y-1">
-                          <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800/80">
-                            <span className="truncate text-[11px] font-medium text-slate-800 dark:text-slate-100">
-                              {idx + 1}. {part.fileName}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={downloadingKey === partKey}
-                              onClick={() =>
-                                void handleStartPartDownload(part.downloadUrl, part.fileName, partKey)
-                              }
-                              className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                            >
-                              {downloadingKey === partKey ? (
-                                <RefreshCw className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Download className="h-3 w-3" />
+                    {expandedPartsByKey.verify && (
+                      <div className="w-full space-y-1.5 rounded-lg border border-emerald-200 bg-white/80 p-2 dark:border-emerald-800/50 dark:bg-slate-900/70">
+                        {folderFilesByKey.verify.map((part, idx) => {
+                          const partKey = `verify:${idx}`;
+                          const isStarted = Boolean(startedParts[partKey]);
+                          return (
+                            <div key={partKey} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800/80">
+                                <span
+                                  title={part.fileName}
+                                  className="min-w-0 flex-1 break-words line-clamp-2 text-[11px] font-medium leading-snug text-slate-800 dark:text-slate-100"
+                                >
+                                  <span className="mr-1 font-bold text-teal-700 dark:text-teal-400">
+                                    পার্ট {idx + 1}:
+                                  </span>
+                                  {part.fileName}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={downloadingKey === partKey}
+                                  onClick={() =>
+                                    void handleStartPartDownload(
+                                      part.downloadUrl,
+                                      part.fileName,
+                                      partKey
+                                    )
+                                  }
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-60 ${
+                                    isStarted
+                                      ? 'bg-teal-700 hover:bg-teal-800'
+                                      : 'bg-emerald-600 hover:bg-emerald-700'
+                                  }`}
+                                >
+                                  {downloadingKey === partKey ? (
+                                    <RefreshCw className="h-3 w-3 animate-spin" />
+                                  ) : isStarted ? (
+                                    <Check className="h-3 w-3" />
+                                  ) : (
+                                    <Download className="h-3 w-3" />
+                                  )}
+                                  <span>{isStarted ? 'শুরু হয়েছে' : 'ডাউনলোড'}</span>
+                                </button>
+                              </div>
+                              {downloadErrors[partKey] && (
+                                <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
+                                  {downloadErrors[partKey]}
+                                </div>
                               )}
-                              <span>ডাউনলোড</span>
-                            </button>
-                          </div>
-                          {downloadErrors[partKey] && (
-                            <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
-                              {downloadErrors[partKey]}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
                 {downloadErrors.verify && (
@@ -658,7 +783,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {visibleItems.map((item) => {
+              {visibleItems.map((item, idx) => {
                 const countdown = getCountdownParts(item.countdownEndAt, nowMs);
                 const safeDownloadUrl = resolveSafeDownloadHref(item.unlockedDownloadUrl);
                 const validThumbSrc = isSafeThumbnailSrc(item.thumbnailUrl);
@@ -670,11 +795,12 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                       ((item.regularPriceBdt - item.offerPriceBdt) / item.regularPriceBdt) * 100
                     )
                   : 0;
+                const staggerClass = `hb-stagger-${Math.min(idx + 1, 8)}`;
 
                 return (
                   <article
                     key={item.id}
-                    className="flex h-full flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg dark:border-slate-800 dark:bg-[#111827]"
+                    className={`hb-card-anim ${staggerClass} flex h-full flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-teal-400/70 dark:border-slate-800 dark:bg-[#111827] dark:hover:border-teal-500/60`}
                   >
                     <div>
                       {/* Uniform Height Countdown Header Across All Cards */}
@@ -771,7 +897,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                                 onError={() =>
                                   setFailedThumbnails((prev) => ({ ...prev, [item.id]: true }))
                                 }
-                                className={`h-full w-full object-cover ${
+                                className={`hb-card-img h-full w-full object-cover ${
                                   fitMode === 'portrait' ? 'object-[50%_18%]' : 'object-center'
                                 }`}
                               />
@@ -780,7 +906,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                           )
                         ) : (
                           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-3 text-center text-slate-500 dark:text-slate-400">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-teal-500/20 bg-teal-500/10 text-teal-600 dark:text-teal-400">
+                            <div className="hb-card-icon flex h-9 w-9 items-center justify-center rounded-xl border border-teal-500/20 bg-teal-500/10 text-teal-600 dark:text-teal-400">
                               <Package className="h-4.5 w-4.5" />
                             </div>
                             <span className="line-clamp-1 max-w-[90%] text-[10px] font-medium text-slate-500 dark:text-slate-400">
@@ -850,7 +976,19 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                                 {downloadingKey === item.id ? (
                                   <>
                                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                                    <span>ফাইল যাচাই হচ্ছে…</span>
+                                    <span>
+                                      {autoDownloadStatus[item.id] &&
+                                      !autoDownloadStatus[item.id].done
+                                        ? `শুরু হচ্ছে… (${autoDownloadStatus[item.id].started}/${autoDownloadStatus[item.id].total})`
+                                        : 'ফাইল যাচাই হচ্ছে…'}
+                                    </span>
+                                  </>
+                                ) : autoDownloadStatus[item.id]?.done ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>
+                                      {autoDownloadStatus[item.id].total}টি ফাইল শুরু হয়েছে · আবার ডাউনলোড
+                                    </span>
                                   </>
                                 ) : (
                                   <>
@@ -859,52 +997,81 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                                   </>
                                 )}
                               </button>
-                              {folderFilesByKey[item.id] && folderFilesByKey[item.id].length > 0 && (
-                                <div className="space-y-1 rounded-lg border border-emerald-200/90 bg-emerald-50/70 p-2 dark:border-emerald-800/50 dark:bg-emerald-950/25">
-                                  <div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
-                                    মোট {folderFilesByKey[item.id].length}টি পার্ট — প্রতিটি ডাউনলোড করুন:
-                                  </div>
-                                  {folderFilesByKey[item.id].map((part, idx) => {
-                                    const partKey = `${item.id}:part:${idx}`;
-                                    return (
-                                      <div key={partKey} className="space-y-1">
-                                        <div className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200/90 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
-                                          <span
-                                            title={part.fileName}
-                                            className="truncate text-[10px] font-medium text-slate-800 dark:text-slate-100"
-                                          >
-                                            {idx + 1}. {part.fileName}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            disabled={downloadingKey === partKey}
-                                            onClick={() =>
-                                              void handleStartPartDownload(
-                                                part.downloadUrl,
-                                                part.fileName,
-                                                partKey
-                                              )
-                                            }
-                                            className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                                          >
-                                            {downloadingKey === partKey ? (
-                                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                                            ) : (
-                                              <Download className="h-2.5 w-2.5" />
-                                            )}
-                                            <span>ডাউনলোড</span>
-                                          </button>
-                                        </div>
-                                        {downloadErrors[partKey] && (
-                                          <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
-                                            {downloadErrors[partKey]}
-                                          </div>
-                                        )}
+                              {folderFilesByKey[item.id] &&
+                                folderFilesByKey[item.id].length >= 2 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-[10px] leading-snug text-slate-600 dark:text-slate-400">
+                                      সবগুলো ফাইল না এলে ব্রাউজারে Multiple Downloads &lsquo;Allow&rsquo; করে আবার ক্লিক করুন।
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedPartsByKey((prev) => ({
+                                          ...prev,
+                                          [item.id]: !prev[item.id],
+                                        }))
+                                      }
+                                      className="text-[10px] font-semibold text-teal-700 underline decoration-teal-500/50 underline-offset-2 hover:text-teal-900 dark:text-teal-400 dark:hover:text-teal-200"
+                                    >
+                                      {expandedPartsByKey[item.id]
+                                        ? 'লুকান'
+                                        : `আলাদা পার্ট দেখুন (${folderFilesByKey[item.id].length})`}
+                                    </button>
+                                    {expandedPartsByKey[item.id] && (
+                                      <div className="space-y-1.5 rounded-lg border border-emerald-200/90 bg-emerald-50/70 p-2 dark:border-emerald-800/50 dark:bg-emerald-950/25">
+                                        {folderFilesByKey[item.id].map((part, idx) => {
+                                          const partKey = `${item.id}:part:${idx}`;
+                                          const isStarted = Boolean(startedParts[partKey]);
+                                          return (
+                                            <div key={partKey} className="space-y-1">
+                                              <div className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200/90 bg-white px-2 py-1.5 dark:border-slate-700 dark:bg-slate-900">
+                                                <span
+                                                  title={part.fileName}
+                                                  className="min-w-0 flex-1 break-words line-clamp-2 text-[10px] font-medium leading-snug text-slate-800 dark:text-slate-100"
+                                                >
+                                                  <span className="mr-1 font-bold text-teal-700 dark:text-teal-400">
+                                                    পার্ট {idx + 1}:
+                                                  </span>
+                                                  {part.fileName}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  disabled={downloadingKey === partKey}
+                                                  onClick={() =>
+                                                    void handleStartPartDownload(
+                                                      part.downloadUrl,
+                                                      part.fileName,
+                                                      partKey
+                                                    )
+                                                  }
+                                                  className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-60 ${
+                                                    isStarted
+                                                      ? 'bg-teal-700 hover:bg-teal-800'
+                                                      : 'bg-emerald-600 hover:bg-emerald-700'
+                                                  }`}
+                                                >
+                                                  {downloadingKey === partKey ? (
+                                                    <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                                                  ) : isStarted ? (
+                                                    <Check className="h-2.5 w-2.5" />
+                                                  ) : (
+                                                    <Download className="h-2.5 w-2.5" />
+                                                  )}
+                                                  <span>{isStarted ? 'শুরু' : 'ডাউনলোড'}</span>
+                                                </button>
+                                              </div>
+                                              {downloadErrors[partKey] && (
+                                                <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
+                                                  {downloadErrors[partKey]}
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
                                       </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
+                                    )}
+                                  </div>
+                                )}
                               {downloadErrors[item.id] && (
                                 <div
                                   role="alert"
@@ -935,11 +1102,12 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                           </div>
                           <button
                             type="button"
-                            onClick={() => void loadStore()}
-                            className="hb-btn-anim flex w-full items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            disabled={loading}
+                            onClick={() => void loadStore(true)}
+                            className="hb-btn-anim flex w-full items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                           >
                             <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-                            <span>স্ট্যাটাস চেক করুন</span>
+                            <span>{loading ? 'চেক করা হচ্ছে…' : 'স্ট্যাটাস চেক করুন'}</span>
                           </button>
                         </div>
                       ) : item.accessStatus === 'device_locked' ? (

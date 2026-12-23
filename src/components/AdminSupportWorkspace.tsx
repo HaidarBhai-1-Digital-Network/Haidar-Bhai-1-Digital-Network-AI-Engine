@@ -42,6 +42,7 @@ import {
   unlockAdminAudio,
 } from '../lib/liveCallChime';
 import { useLiveSupportSession } from '../lib/useLiveSupportSession';
+import { toast } from '../lib/toast';
 import type {
   AdminLobbyActivityEvent,
   AdminStudentActivityKind,
@@ -2777,8 +2778,13 @@ export function AdminSupportWorkspace({
                 )}
                 <button
                   type="button"
-                  onClick={() => void refreshQueue(false)}
-                  className="hb-btn-anim inline-flex h-7 w-7 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+                  disabled={loadingQueue}
+                  onClick={async () => {
+                    const minSpin = new Promise((r) => window.setTimeout(r, 380));
+                    await Promise.all([refreshQueue(false), minSpin]);
+                    toast.success('কিউ রিফ্রেশ হয়েছে!');
+                  }}
+                  className="hb-btn-anim inline-flex h-7 w-7 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
                   title="Refresh queue"
                   aria-label="Refresh queue"
                 >
@@ -2793,10 +2799,15 @@ export function AdminSupportWorkspace({
                   <span>শিক্ষার্থী কল ডিরেক্টরি ({directoryStudents.length})</span>
                   <button
                     type="button"
-                    onClick={() => void loadStudentDirectory(false)}
-                    className="text-[10px] underline"
+                    disabled={loadingDirectory}
+                    onClick={async () => {
+                      const minSpin = new Promise((r) => window.setTimeout(r, 380));
+                      await Promise.all([loadStudentDirectory(false), minSpin]);
+                      toast.success('শিক্ষার্থী ডিরেক্টরি রিফ্রেশ হয়েছে!');
+                    }}
+                    className="text-[10px] underline disabled:opacity-50"
                   >
-                    রিফ্রেশ
+                    {loadingDirectory ? 'রিফ্রেশ হচ্ছে…' : 'রিফ্রেশ'}
                   </button>
                 </div>
                 {loadingDirectory ? (

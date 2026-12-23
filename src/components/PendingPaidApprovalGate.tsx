@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
+import { toast } from '../lib/toast';
 import type { CompanyProfile, PaidVerificationRequest, User } from '../types';
 import { CompanyLogoBadge } from './CompanyLogoBadge';
 
@@ -63,13 +64,14 @@ export function PendingPaidApprovalGate({
   const handleRefresh = async () => {
     setRefreshing(true);
     setFeedback(null);
+    const minSpin = new Promise((r) => window.setTimeout(r, 420));
     try {
-      await onRefresh();
+      await Promise.all([onRefresh(), minSpin]);
+      toast.info('আপনার ভেরিফিকেশন স্ট্যাটাস যাচাই ও রিফ্রেশ করা হয়েছে।');
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'স্ট্যাটাস রিফ্রেশ করা যায়নি।',
-      });
+      const msg = err instanceof Error ? err.message : 'স্ট্যাটাস রিফ্রেশ করা যায়নি।';
+      setFeedback({ type: 'error', text: msg });
+      toast.error(msg);
     } finally {
       setRefreshing(false);
     }

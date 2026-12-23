@@ -32,6 +32,7 @@ import {
   prefetchWelcomeVoiceAudio,
   warmDecodeWelcomeAudio,
 } from '../lib/voiceAudioCache';
+import { copyWithToast } from '../lib/toast';
 import {
   parseScreenshotMarkers,
   stripScreenshotMarkers,
@@ -1213,12 +1214,10 @@ export function ChatWorkspace({
   };
 
   const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyWithToast(text, 'মেসেজ কপি হয়েছে!');
+    if (ok) {
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // Clipboard unavailable
     }
   };
 

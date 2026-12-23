@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { toast } from '../lib/toast';
 import { toBengaliDigits } from '../lib/screenshotMarkers';
 import type { ApiKeyPoolSnapshot, ApiKeyProvider, ApiKeyScope, ApiKeySlotPublic } from '../types';
 import { ApiKeyVisualGuide } from './ApiKeyVisualGuide';
@@ -91,15 +92,23 @@ export function ApiKeySlotsPanel({
   const [draftLabels, setDraftLabels] = useState<Record<string, string>>({});
   const [showCollectionGuide, setShowCollectionGuide] = useState(false);
 
-  const loadSnapshot = useCallback(async () => {
+  const loadSnapshot = useCallback(async (isManual = false) => {
     setLoading(true);
     setError(null);
+    const minSpin = isManual ? new Promise((r) => window.setTimeout(r, 380)) : Promise.resolve();
     try {
-      const data =
-        scope === 'admin' ? await api.getAdminApiKeys() : await api.getStudentApiKeys();
+      const [data] = await Promise.all([
+        scope === 'admin' ? api.getAdminApiKeys() : api.getStudentApiKeys(),
+        minSpin,
+      ]);
       setSnapshot(data);
+      if (isManual) {
+        toast.success('API Key তালিকা রিফ্রেশ হয়েছে!');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load API key slots.');
+      const msg = err instanceof Error ? err.message : 'Unable to load API key slots.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -138,12 +147,14 @@ export function ApiKeySlotsPanel({
           : await api.saveStudentApiKey(payload);
       setSnapshot(updated);
       setDraftKeys((prev) => ({ ...prev, [id]: '' }));
-      setNotice(
-        `${slot.provider.toUpperCase()} Slot #${slot.slotIndex} সংরক্ষিত হয়েছে (২৪/৭ Failover-এ সক্রিয়)।`
-      );
+      const okMsg = `${slot.provider.toUpperCase()} Slot #${slot.slotIndex} সংরক্ষিত হয়েছে (২৪/৭ Failover-এ সক্রিয়)।`;
+      setNotice(okMsg);
+      toast.success(okMsg);
       onKeysChanged?.(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save API key slot.');
+      const errMsg = err instanceof Error ? err.message : 'Unable to save API key slot.';
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setBusySlotKey(null);
     }
@@ -248,12 +259,12 @@ export function ApiKeySlotsPanel({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => void loadSnapshot()}
+            onClick={() => void loadSnapshot(true)}
             disabled={loading}
-            className="hb-btn-anim inline-flex h-8 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+            className="hb-btn-anim inline-flex h-8 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">রিফ্রেশ</span>
+            <span className="hidden sm:inline">{loading ? 'রিফ্রেশ হচ্ছে…' : 'রিফ্রেশ'}</span>
           </button>
           {onClose &&
             (fullPage ? (
@@ -417,7 +428,7 @@ export function ApiKeySlotsPanel({
               return (
                 <div
                   key={id}
-                  className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-900/50"
+                  className="hb-card-anim flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-900/50"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">

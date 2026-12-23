@@ -21,6 +21,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, buildLiveSupportWebSocketUrl } from '../lib/api';
 import { playSoftRingPulse } from '../lib/liveCallChime';
+import { toast } from '../lib/toast';
 import type {
   LiveSupportSession,
   Message,
@@ -935,18 +936,28 @@ export function SupportDeskTab({
           </span>
           <button
             type="button"
-            onClick={() => {
-              void loadQueue(false);
-              void refreshLiveState();
-              if (selectedConversationId) {
-                void loadTicketDetail(selectedConversationId, true);
+            disabled={loadingQueue}
+            onClick={async () => {
+              const minSpin = new Promise((r) => window.setTimeout(r, 380));
+              try {
+                await Promise.all([
+                  loadQueue(false),
+                  refreshLiveState(),
+                  selectedConversationId
+                    ? loadTicketDetail(selectedConversationId, true)
+                    : Promise.resolve(),
+                  minSpin,
+                ]);
+                toast.success('সাপোর্ট তালিকা ও লাইভ কল রিফ্রেশ হয়েছে!');
+              } catch {
+                toast.error('রিফ্রেশ করা যায়নি। আবার চেষ্টা করুন।');
               }
             }}
-            className="hb-btn-anim inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/90 px-2.5 text-[11px] font-medium text-sky-700 hover:bg-sky-100 whitespace-nowrap shrink-0 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+            className="hb-btn-anim inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/90 px-2.5 text-[11px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap shrink-0 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
             title="তালিকা ও লাইভ কল রিফ্রেশ করুন"
           >
             <RefreshCw className={`h-3 w-3 ${loadingQueue ? 'animate-spin' : ''}`} />
-            <span>রিফ্রেশ</span>
+            <span>{loadingQueue ? 'রিফ্রেশ হচ্ছে…' : 'রিফ্রেশ'}</span>
           </button>
         </div>
       </div>
