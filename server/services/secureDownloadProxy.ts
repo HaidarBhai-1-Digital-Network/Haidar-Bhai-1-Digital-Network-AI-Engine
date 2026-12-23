@@ -604,6 +604,24 @@ export async function pipeUpstreamDownloadToResponse(
   });
 }
 
+const PRIVATE_FILE_HOST_URL_RE =
+  /https?:\/\/(?:[\w-]+\.)*(?:drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|dropbox\.com|onedrive\.live\.com|1drv\.ms|mediafire\.com|mega\.nz|github\.com\/[^\s"'<>]+\/releases\/download)[^\s"'<>)]*/gi;
+
+export function redactHostingDetailsForStudent(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(PRIVATE_FILE_HOST_URL_RE, '[নিরাপদ ডাউনলোড লিংক]')
+    .replace(/\b(?:Google Drive|Dropbox|OneDrive|MediaFire|Mega\.nz)\b/gi, 'আমাদের নিরাপদ সার্ভার');
+}
+
+export function formatStudentDownloadError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  if (/অতিরিক্ত সময়|timeout|abort/i.test(raw)) {
+    return 'ডাউনলোড সার্ভারে সংযোগ পেতে একটু বেশি সময় লাগছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+  }
+  return 'ফাইলটি বর্তমানে প্রস্তুত করা হচ্ছে অথবা সাময়িকভাবে ডাউনলোড করা যাচ্ছে না। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন অথবা প্রয়োজনে আমাদের সাপোর্টে যোগাযোগ করুন।';
+}
+
 export function renderDownloadErrorHtml(title: string, message: string): string {
   const esc = (s: string) =>
     s

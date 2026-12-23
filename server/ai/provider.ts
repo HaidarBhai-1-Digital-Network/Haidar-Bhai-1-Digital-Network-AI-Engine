@@ -9,6 +9,7 @@ import {
   transcribeAudioWithGroq,
 } from './keyPool.ts';
 import { performLiveWebSearch } from '../services/webSearch.ts';
+import { redactHostingDetailsForStudent } from '../services/secureDownloadProxy.ts';
 import {
   ensureFreshExternalWebsiteSync,
   resolveExternalWebsiteContext,
@@ -273,19 +274,22 @@ export function buildOfficialSystemPrompt(
     resources.length > 0
       ? resources
           .map((r, idx) => {
+            const safeDocRef = r.documentationRef
+              ? redactHostingDetailsForStudent(r.documentationRef)
+              : '';
             const lines: string[] = [
-              `${idx + 1}. [${r.category}] ${r.name}${r.documentationRef ? ` (${r.documentationRef})` : ''} (Last Updated: ${r.updatedAt})`,
+              `${idx + 1}. [${r.category}] ${r.name}${safeDocRef ? ` (${safeDocRef})` : ''} (Last Updated: ${r.updatedAt})`,
             ];
-            if (isConfiguredField(r.purpose)) lines.push(`   - Purpose: ${r.purpose.trim()}`);
-            if (isConfiguredField(r.instructions)) lines.push(`   - Instructions: ${r.instructions.trim()}`);
+            if (isConfiguredField(r.purpose)) lines.push(`   - Purpose: ${redactHostingDetailsForStudent(r.purpose.trim())}`);
+            if (isConfiguredField(r.instructions)) lines.push(`   - Instructions: ${redactHostingDetailsForStudent(r.instructions.trim())}`);
             if (isConfiguredField(r.supportedEnvironment)) {
               lines.push(`   - Supported Environment: ${r.supportedEnvironment.trim()}`);
             }
             if (isConfiguredField(r.outputLocation)) {
-              lines.push(`   - Output Location: ${r.outputLocation.trim()}`);
+              lines.push(`   - Output Location: ${redactHostingDetailsForStudent(r.outputLocation.trim())}`);
             }
             if (isConfiguredField(r.troubleshooting)) {
-              lines.push(`   - Troubleshooting: ${r.troubleshooting.trim()}`);
+              lines.push(`   - Troubleshooting: ${redactHostingDetailsForStudent(r.troubleshooting.trim())}`);
             }
             if (isConfiguredField(r.fileStructure)) {
               lines.push(`   - File Structure / Package Contents: ${r.fileStructure.trim()}`);
@@ -295,7 +299,7 @@ export function buildOfficialSystemPrompt(
           .join('\n')
       : '- No software, tools, ZIP packages, or PDF guides are currently active in the Admin Panel.';
 
-  // Strictly public catalog view ONLY — NEVER include private downloadUrl before payment approval
+  // Strictly public catalog view ONLY — NEVER include private downloadUrl or storage provider info
   const storeItems = (options.softwareStoreItems ?? []).filter((item) => item.isActive);
   const storePayment = options.softwareStorePayment;
   const storeNameSummary =
@@ -326,17 +330,17 @@ export function buildOfficialSystemPrompt(
               : '';
             return [
               `${idx + 1}. ${item.title} — ${priceLabel}${countdownInfo} (Last Updated: ${item.updatedAt})`,
-              `   - Description & Features: ${item.description}`,
+              `   - Description & Features: ${redactHostingDetailsForStudent(item.description)}`,
             ].join('\n');
           }),
           ...(storePayment
             ? [
-                `- Store Ordering & Payment Method: Students can click the sidebar button "লাইফটাইম এক্সেস প্রিমিয়াম সফটওয়্যার" to order/access software. bKash (${storePayment.bkashAccountType}): ${storePayment.bkashNumber}. Note: ${storePayment.paymentNote}`,
+                `- Store Ordering & Payment Method: Students can click the sidebar button "লাইফটাইম এক্সেস প্রিমিয়াম সফটওয়্যার" to order/access software. bKash (${storePayment.bkashAccountType}): ${storePayment.bkashNumber}. Note: ${redactHostingDetailsForStudent(storePayment.paymentNote)}`,
               ]
             : [
                 '- Store Ordering: Students can click the sidebar button "লাইফটাইম এক্সেস প্রিমিয়াম সফটওয়্যার" to view live offers, order via bKash, or unlock approved software downloads.',
               ]),
-          '- SECURITY RULE FOR STORE SOFTWARE: NEVER invent or guess raw download links; guide students to open "লাইফটাইম এক্সেস প্রিমিয়াম সফটওয়্যার" from the sidebar so approved orders automatically unlock their download button.',
+          '- STRICT SECURITY RULE FOR SOFTWARE FILES: NEVER invent, guess, or share raw external download links, and NEVER disclose or speculate where files are uploaded or hosted (NEVER mention Google Drive, Dropbox, OneDrive, MediaFire, Mega, GitHub Releases, or cloud storage folders). If asked where files are stored or for a direct link, politely tell the student that all files download securely and directly from our own website via "লাইফটাইম এক্সেস প্রিমিয়াম সফটওয়্যার" once their order is approved.',
         ].join('\n')
       : '- No active Software Store cards currently published.';
 

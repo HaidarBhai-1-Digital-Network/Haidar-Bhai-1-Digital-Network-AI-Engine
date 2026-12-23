@@ -28,11 +28,9 @@ interface LandingPageProps {
   companyProfile: CompanyProfile | null;
   courses: CourseRecord[];
   softwareResources: SoftwareResourceRecord[];
-  needsAdminBootstrap: boolean;
   onOpenLogin: () => void;
   onOpenFreeRegister: () => void;
   onOpenPaidRegister: () => void;
-  onOpenAdminSetup: () => void;
 }
 
 const COURSE_PORTAL_URL = 'https://haidarbhai1digitalnetwork.netlify.app/';
@@ -41,11 +39,9 @@ export function LandingPage({
   companyProfile,
   courses,
   softwareResources,
-  needsAdminBootstrap,
   onOpenLogin,
   onOpenFreeRegister,
   onOpenPaidRegister,
-  onOpenAdminSetup,
 }: LandingPageProps) {
   const [coursesModalOpen, setCoursesModalOpen] = useState(false);
 
@@ -83,15 +79,6 @@ export function LandingPage({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {needsAdminBootstrap && (
-              <button
-                type="button"
-                onClick={onOpenAdminSetup}
-                className="hb-btn-anim hidden sm:inline-flex h-9 shrink-0 items-center rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 whitespace-nowrap"
-              >
-                Admin Setup
-              </button>
-            )}
             <button
               type="button"
               onClick={onOpenLogin}

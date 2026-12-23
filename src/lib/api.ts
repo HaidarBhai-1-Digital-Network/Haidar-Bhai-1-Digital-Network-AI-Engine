@@ -697,7 +697,6 @@ export const api = {
     fileName?: string;
     contentType?: string;
     contentLength?: string | null;
-    provider?: string;
     error?: string;
   }> {
     const checkUrl = `${url}${url.includes('?') ? '&' : '?'}check=1`;
@@ -718,7 +717,6 @@ export const api = {
           fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
           contentType: typeof data.contentType === 'string' ? data.contentType : undefined,
           contentLength: typeof data.contentLength === 'string' ? data.contentLength : null,
-          provider: typeof data.provider === 'string' ? data.provider : undefined,
         };
       }
       return {

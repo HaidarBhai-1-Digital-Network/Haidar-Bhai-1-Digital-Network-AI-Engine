@@ -59,8 +59,10 @@ import {
 } from './server/security.ts';
 import { getCapabilityCatalog } from './server/services/capabilities.ts';
 import {
+  formatStudentDownloadError,
   pipeUpstreamDownloadToResponse,
   probeUpstreamDownload,
+  redactHostingDetailsForStudent,
   renderDownloadErrorHtml,
 } from './server/services/secureDownloadProxy.ts';
 import { imageQuotaService } from './server/services/imageQuota.ts';
@@ -1328,12 +1330,19 @@ async function startServer() {
   // Public Knowledge, Company Profile, Courses, Software Resources & Capabilities
   app.get('/api/knowledge', (_req, res) => {
     const profile = storage.getCompanyProfile();
+    const safeResources = storage.listSoftwareResources(true).map((r) => ({
+      ...r,
+      instructions: redactHostingDetailsForStudent(r.instructions),
+      outputLocation: redactHostingDetailsForStudent(r.outputLocation),
+      troubleshooting: redactHostingDetailsForStudent(r.troubleshooting),
+      documentationRef: redactHostingDetailsForStudent(r.documentationRef),
+    }));
     res.json({
       companyName: profile.companyName,
       productName: profile.productName,
       companyProfile: profile,
       courses: storage.listCourses(true),
-      softwareResources: storage.listSoftwareResources(true),
+      softwareResources: safeResources,
       entries: storage.listKnowledge(true),
     });
   });
@@ -1369,6 +1378,7 @@ async function startServer() {
     const ownerKey = req.identity ? `${req.identity.ownerType}:${req.identity.ownerId}` : undefined;
     const device = resolveDeviceIdentity(req, res);
     const items = storage.listPublicSoftwareStoreItems(ownerKey, device.deviceHash).map((item) => {
+      const safeDescription = redactHostingDetailsForStudent(item.description);
       if (item.accessStatus === 'approved' && item.unlockedDownloadUrl?.startsWith('proxy:')) {
         const orderId = item.unlockedDownloadUrl === 'proxy:free' ? null : item.unlockedDownloadUrl.slice(6);
         const ticket = signSoftwareDownloadTicket({
@@ -1379,17 +1389,23 @@ async function startServer() {
         });
         return {
           ...item,
+          description: safeDescription,
           unlockedDownloadUrl: `/api/software-store/download/${encodeURIComponent(ticket)}`,
         };
       }
       return {
         ...item,
+        description: safeDescription,
         unlockedDownloadUrl: null,
       };
     });
+    const rawPaySettings = storage.getSoftwareStorePaymentSettings();
     res.json({
       items,
-      paymentSettings: storage.getSoftwareStorePaymentSettings(),
+      paymentSettings: {
+        ...rawPaySettings,
+        paymentNote: redactHostingDetailsForStudent(rawPaySettings.paymentNote),
+      },
     });
   });
 
@@ -1636,17 +1652,13 @@ async function startServer() {
           const probe = await probeUpstreamDownload(item.downloadUrl, item.title);
           res.json({
             ok: true,
-            provider: probe.provider,
             fileName: probe.fileName,
             contentType: probe.contentType,
             contentLength: probe.contentLength,
           });
         } catch (err) {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'ডাউনলোড সার্ভারে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
-          res.status(502).json({ ok: false, error: msg });
+          console.error('[SoftwareStoreDownload] Check failed for item', item.id, err);
+          res.status(502).json({ ok: false, error: formatStudentDownloadError(err) });
         }
         return;
       }
@@ -1654,10 +1666,8 @@ async function startServer() {
       try {
         await pipeUpstreamDownloadToResponse(res, item.downloadUrl, item.title);
       } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'ডাউনলোড সার্ভারে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+        console.error('[SoftwareStoreDownload] Stream failed for item', item.id, err);
+        const msg = formatStudentDownloadError(err);
         if (!res.headersSent) {
           res
             .status(502)

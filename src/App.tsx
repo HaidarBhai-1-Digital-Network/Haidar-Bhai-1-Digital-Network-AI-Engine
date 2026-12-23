@@ -1589,17 +1589,15 @@ export default function App() {
           companyProfile={companyProfile}
           courses={courses}
           softwareResources={resources}
-          needsAdminBootstrap={needsAdminBootstrap}
           onOpenLogin={() => openAuthModal('login')}
           onOpenFreeRegister={() => openAuthModal('register-free')}
           onOpenPaidRegister={() => openAuthModal('register-paid')}
-          onOpenAdminSetup={() => openAuthModal('bootstrap')}
         />
         <AuthModal
           open={authModalOpen}
           onClose={() => setAuthModalOpen(false)}
           needsAdminBootstrap={needsAdminBootstrap}
-          allowAdminBootstrap={true}
+          allowAdminBootstrap={false}
           initialMode={authModalMode}
           currentUser={user}
           onSuccess={(u, req) => void handleAuthSuccess(u, req)}
