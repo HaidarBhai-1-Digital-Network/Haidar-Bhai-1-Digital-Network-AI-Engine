@@ -140,6 +140,10 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
     downloadUrl?: string | null;
   } | null>(null);
 
+  // Pre-flight download state
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+
   const loadStore = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -248,13 +252,60 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
         bkashTrxId: bkashTrxId.trim(),
       });
       setCheckoutSuccess(
-        'আপনার পেমেন্ট তথ্য সফলভাবে জমা হয়েছে! অ্যাডমিন প্যানেল থেকে যাচাই করে অ্যাপ্রুভ করলেই আপনার ডাউনলোড বাটন চালু হয়ে যাবে।'
+        'আপনার পেমেন্ট তথ্য সফলভাবে জমা হয়েছে! আমাদের টিম যাচাই করে অনুমোদন করলেই আপনার ডাউনলোড বাটন চালু হয়ে যাবে।'
       );
       await loadStore();
     } catch (err) {
       setCheckoutError(err instanceof Error ? err.message : 'অর্ডার সাবমিট করা যায়নি।');
     } finally {
       setSubmittingOrder(false);
+    }
+  };
+
+  const handleStartDownload = async (rawUrl: string, fallbackTitle: string, key: string) => {
+    const safeUrl = resolveSafeDownloadHref(rawUrl);
+    if (!safeUrl) {
+      setDownloadErrors((prev) => ({
+        ...prev,
+        [key]: 'ডাউনলোড লিংকটি এখনো প্রস্তুত নয়। কিছুক্ষণ পর রিফ্রেশ করে আবার চেষ্টা করুন।',
+      }));
+      return;
+    }
+    setDownloadingKey(key);
+    setDownloadErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    try {
+      const check = await api.checkSoftwareStoreDownload(safeUrl);
+      if (!check.ok) {
+        setDownloadErrors((prev) => ({
+          ...prev,
+          [key]:
+            check.error || 'ফাইলটি বর্তমানে ডাউনলোড করা যাচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        }));
+        return;
+      }
+      const rawName = (check.fileName || fallbackTitle || 'software-download.zip')
+        .replace(/[\\/:*?"<>|\r\n\t\0]/g, '_')
+        .trim()
+        .slice(0, 120);
+      const finalHref = rawName ? `${safeUrl}/${encodeURIComponent(rawName)}` : safeUrl;
+      const link = document.createElement('a');
+      link.href = finalHref;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      setDownloadErrors((prev) => ({
+        ...prev,
+        [key]: 'ডাউনলোড শুরু করতে সমস্যা হয়েছে। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+      }));
+    } finally {
+      setDownloadingKey((curr) => (curr === key ? null : curr));
     }
   };
 
@@ -286,7 +337,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
       } else if (result.status === 'pending') {
         setVerifyFeedback({
           type: 'pending',
-          message: `"${result.softwareTitle || 'সফটওয়্যার'}"-এর জন্য আপনার পেমেন্ট এখনও অ্যাডমিন অনুমোদনের অপেক্ষায় রয়েছে।`,
+          message: `"${result.softwareTitle || 'সফটওয়্যার'}"-এর জন্য আপনার পেমেন্ট এখনও যাচাই ও অনুমোদনের অপেক্ষায় রয়েছে।`,
         });
       } else if (result.status === 'device_locked') {
         setVerifyFeedback({
@@ -339,7 +390,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                 সফটওয়্যার কালেকশন ও প্রাইসিং (Software Store)
               </h2>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                পছন্দের সফটওয়্যার বেছে নিন · বিকাশ পেমেন্ট ও অ্যাডমিন অ্যাপ্রুভালের পর সরাসরি ডাউনলোড করুন
+                পছন্দের সফটওয়্যার বেছে নিন · বিকাশ পেমেন্ট ও অনুমোদনের পর সরাসরি ডাউনলোড করুন
               </p>
             </div>
           </div>
@@ -435,14 +486,35 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
               >
                 <span>{verifyFeedback.message}</span>
                 {verifyFeedback.downloadUrl && (
-                  <a
-                    href={verifyFeedback.downloadUrl}
-                    download
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                  <button
+                    type="button"
+                    disabled={downloadingKey === 'verify'}
+                    onClick={() =>
+                      void handleStartDownload(
+                        verifyFeedback.downloadUrl!,
+                        'software-download.zip',
+                        'verify'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
                   >
-                    <Download className="h-3 w-3" />
-                    <span>ডাউনলোড করুন</span>
-                  </a>
+                    {downloadingKey === 'verify' ? (
+                      <>
+                        <RefreshCw className="h-3 w-3 animate-spin" />
+                        <span>যাচাই হচ্ছে…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-3 w-3" />
+                        <span>ডাউনলোড করুন</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                {downloadErrors.verify && (
+                  <div className="w-full rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200">
+                    {downloadErrors.verify}
+                  </div>
                 )}
               </div>
             )}
@@ -483,7 +555,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
             </div>
           ) : items.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-              বর্তমানে কোনো সফটওয়্যার কার্ড সক্রিয় নেই। অ্যাডমিন প্যানেল থেকে নতুন সফটওয়্যার যুক্ত করুন।
+              বর্তমানে কোনো সফটওয়্যার কার্ড সক্রিয় নেই। কিছুক্ষণ পর আবার দেখুন।
             </div>
           ) : visibleItems.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
@@ -661,23 +733,49 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                     {/* Compact Card Footer: Download / Approval Status */}
                     <div className="border-t border-slate-100 px-2.5 py-2 space-y-1.5 dark:border-slate-800/80">
                       {item.accessStatus === 'approved' ? (
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           <div className="flex items-center gap-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 className="h-3 w-3 shrink-0" />
-                            <span>অনুমোদিত · নিরাপদ সরাসরি ডাউনলোড</span>
+                            <span>
+                              {safeDownloadUrl
+                                ? 'অনুমোদিত · ডাউনলোডের জন্য প্রস্তুত'
+                                : 'পেমেন্ট অনুমোদিত'}
+                            </span>
                           </div>
                           {safeDownloadUrl ? (
-                            <a
-                              href={safeDownloadUrl}
-                              download
-                              className="hb-btn-anim flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:from-emerald-700 hover:to-teal-700"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              <span>ডাউনলোড করুন</span>
-                            </a>
+                            <>
+                              <button
+                                type="button"
+                                disabled={downloadingKey === item.id}
+                                onClick={() =>
+                                  void handleStartDownload(safeDownloadUrl, item.title, item.id)
+                                }
+                                className="hb-btn-anim flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:from-emerald-700 hover:to-teal-700 disabled:opacity-65"
+                              >
+                                {downloadingKey === item.id ? (
+                                  <>
+                                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                    <span>ফাইল যাচাই হচ্ছে…</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Download className="h-3.5 w-3.5" />
+                                    <span>ডাউনলোড করুন</span>
+                                  </>
+                                )}
+                              </button>
+                              {downloadErrors[item.id] && (
+                                <div
+                                  role="alert"
+                                  className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] leading-relaxed text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
+                                >
+                                  {downloadErrors[item.id]}
+                                </div>
+                              )}
+                            </>
                           ) : (
-                            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300">
-                              অর্ডার অনুমোদিত। অ্যাডমিন লিংক দিলেই ডাউনলোড করতে পারবেন।
+                            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] leading-relaxed text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                              আপনার ফাইলটি প্রস্তুত করা হচ্ছে। কিছুক্ষণ পর রিফ্রেশ করুন অথবা প্রয়োজনে আমাদের সাপোর্টে যোগাযোগ করুন।
                             </div>
                           )}
                         </div>
@@ -686,7 +784,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                           <div className="rounded-lg border border-amber-200 bg-amber-50/90 px-2 py-1 text-[10px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
                             <div className="flex items-center gap-1 font-semibold">
                               <Clock className="h-3 w-3 shrink-0" />
-                              <span>অ্যাডমিন অনুমোদনের অপেক্ষায়</span>
+                              <span>পেমেন্ট যাচাই ও অনুমোদনের অপেক্ষায়</span>
                             </div>
                             {item.pendingTrxId && (
                               <div className="mt-0.5 font-mono text-[9.5px] opacity-90 truncate">
@@ -708,7 +806,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                           <div className="font-semibold">ডিভাইস লক সক্রিয়</div>
                           <p className="mt-0.5">
                             {item.deviceLockMessage ||
-                              'অন্য ডিভাইস থেকে ডাউনলোডের চেষ্টা ধরা পড়ায় এই অর্ডারটি স্বয়ংক্রিয়ভাবে লক করা হয়েছে। আনলক করতে অ্যাডমিনের সাথে যোগাযোগ করুন।'}
+                              'অন্য ডিভাইস থেকে ডাউনলোডের চেষ্টা ধরা পড়ায় এই অর্ডারটি স্বয়ংক্রিয়ভাবে লক করা হয়েছে। আনলক করতে আমাদের সাপোর্টে যোগাযোগ করুন।'}
                           </p>
                         </div>
                       ) : item.accessStatus === 'rejected' ? (
@@ -891,7 +989,7 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
 
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                     <Lock className="h-3.5 w-3.5 shrink-0" />
-                    <span>অ্যাডমিন অনুমোদনের সাথে সাথেই আপনার ডাউনলোড আনলক হবে।</span>
+                    <span>পেমেন্ট যাচাই ও অনুমোদনের সাথে সাথেই আপনার ডাউনলোড আনলক হবে।</span>
                   </div>
 
                   <div className="flex items-center justify-end gap-2 pt-1">

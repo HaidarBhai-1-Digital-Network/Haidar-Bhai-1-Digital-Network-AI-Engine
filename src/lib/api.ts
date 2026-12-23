@@ -692,6 +692,49 @@ export const api = {
     });
   },
 
+  async checkSoftwareStoreDownload(url: string): Promise<{
+    ok: boolean;
+    fileName?: string;
+    contentType?: string;
+    contentLength?: string | null;
+    provider?: string;
+    error?: string;
+  }> {
+    const checkUrl = `${url}${url.includes('?') ? '&' : '?'}check=1`;
+    const res = await fetch(checkUrl, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'X-Device-Id': getOrCreateDeviceId(),
+      },
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok) {
+        return {
+          ok: true,
+          fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+          contentType: typeof data.contentType === 'string' ? data.contentType : undefined,
+          contentLength: typeof data.contentLength === 'string' ? data.contentLength : null,
+          provider: typeof data.provider === 'string' ? data.provider : undefined,
+        };
+      }
+      return {
+        ok: false,
+        error:
+          typeof data?.error === 'string' && data.error.trim()
+            ? data.error
+            : 'ফাইলটি বর্তমানে ডাউনলোড করা যাচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+      };
+    }
+    return {
+      ok: false,
+      error: 'ফাইলটি যাচাই করতে সমস্যা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+    };
+  },
+
   getAdminSoftwareStore(status: SoftwareStoreOrderStatus | 'all' = 'all') {
     const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
     return requestJson<{
@@ -699,6 +742,19 @@ export const api = {
       orders: SoftwareStoreOrderRecord[];
       paymentSettings: SoftwareStorePaymentSettings;
     }>(`/api/admin/software-store${qs}`);
+  },
+
+  testAdminSoftwareStoreDownloadLink(payload: { downloadUrl: string; title?: string }) {
+    return requestJson<{
+      ok: true;
+      provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
+      fileName: string;
+      contentType: string;
+      contentLength: string | null;
+    }>('/api/admin/software-store/test-download-link', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   updateAdminSoftwareStoreSettings(payload: {

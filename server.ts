@@ -30,6 +30,7 @@ import {
   canUserUseSharedAdminKeyPool,
   clearCookie,
   createRateLimiter,
+  DEVICE_COOKIE_NAME,
   extractBearerToken,
   generateInvitationSecret,
   generateMasterRecoveryCode,
@@ -59,6 +60,7 @@ import {
 import { getCapabilityCatalog } from './server/services/capabilities.ts';
 import {
   pipeUpstreamDownloadToResponse,
+  probeUpstreamDownload,
   renderDownloadErrorHtml,
 } from './server/services/secureDownloadProxy.ts';
 import { imageQuotaService } from './server/services/imageQuota.ts';
@@ -1523,132 +1525,150 @@ async function startServer() {
   });
 
   // Direct Server-Side File Streaming Download Proxy (Hides source URL, keeps buyer on website, enforces Device Lock)
-  app.get('/api/software-store/download/:token', async (req, res) => {
-    const ticket = verifySoftwareDownloadTicket(req.params.token);
-    if (!ticket) {
-      res
-        .status(403)
-        .type('html')
-        .send(
-          renderDownloadErrorHtml(
-            'ডাউনলোড লিঙ্কের মেয়াদ শেষ হয়েছে',
-            'নিরাপত্তার স্বার্থে ডাউনলোড সেশনের মেয়াদ ১৫ মিনিট। অনুগ্রহ করে সফটওয়্যার স্টোরে ফিরে গিয়ে পুনরায় ডাউনলোড বাটনে ক্লিক করুন।'
-          )
-        );
-      return;
-    }
-
-    const device = resolveDeviceIdentity(req, res, { issueCookieIfMissing: false });
-    const item = storage.getSoftwareStoreItemById(ticket.softwareId);
-    if (!item || !item.isActive || !item.downloadUrl?.trim()) {
-      res
-        .status(404)
-        .type('html')
-        .send(
-          renderDownloadErrorHtml(
-            'সফটওয়্যার ফাইল পাওয়া যায়নি',
-            'এই সফটওয়্যারটির ডাউনলোড ফাইল বর্তমানে উপলব্ধ নেই। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।'
-          )
-        );
-      return;
-    }
-
-    // Check signed device hash matches the requesting browser/device
-    if (ticket.deviceHash !== device.deviceHash) {
-      if (ticket.orderId) {
-        const order = storage.getSoftwareStoreOrderForDownload(ticket.orderId);
-        const attempts = storage.recordSoftwareStoreOrderDeviceViolation(
-          ticket.orderId,
-          device.deviceLabel
-        );
-        storage.addSupportAuditLog({
-          actorUserId: req.identity?.user?.id || 'guest',
-          actorName: order?.buyerName || order?.buyerEmail || 'Unknown',
-          actorRole: 'system',
-          action: 'device_lock_violation_proxy_download',
-          summary: `Blocked shared download ticket for "${item.title}" from ${device.deviceLabel} (${device.deviceCode}). Attempt #${attempts}.`,
-        });
-        emitAdminStudentActivity({
-          activityKind: 'device_lock_alert',
-          isCall: false,
-          targetTab: 'software_store',
-          studentLabel: order?.buyerName || order?.buyerEmail || 'Buyer',
-          previewText: `সতর্কতা: অন্য ডিভাইস (${device.deviceLabel}) থেকে "${item.title}" ডাউনলোড লিংক খোলার চেষ্টা ব্লক ও লক করা হয়েছে!`,
-        });
-      }
-      res
-        .status(403)
-        .type('html')
-        .send(
-          renderDownloadErrorHtml(
-            'অন্য ডিভাইস থেকে ডাউনলোড ব্লক করা হয়েছে',
-            'এই ডাউনলোড সেশনটি কেবল ক্রেতার নিবন্ধিত ডিভাইসের জন্যই সীমাবদ্ধ। অন্য ডিভাইস থেকে ডাউনলোডের চেষ্টা করায় অর্ডারটি স্বয়ংক্রিয়ভাবে লক করে দেওয়া হয়েছে।'
-          )
-        );
-      return;
-    }
-
-    // Re-verify live paid order approval & device binding in SQLite
-    if (item.offerPriceBdt > 0) {
-      if (!ticket.orderId) {
-        res
-          .status(403)
-          .type('html')
-          .send(
-            renderDownloadErrorHtml(
-              'অনুমোদিত অর্ডার পাওয়া যায়নি',
-              'এই সফটওয়্যারটি ডাউনলোড করতে আগে পেমেন্ট করে অ্যাডমিন অনুমোদন নিন।'
-            )
-          );
-        return;
-      }
-      const order = storage.getSoftwareStoreOrderForDownload(ticket.orderId);
-      if (!order || order.softwareId !== item.id || order.status !== 'approved') {
-        res
-          .status(403)
-          .type('html')
-          .send(
-            renderDownloadErrorHtml(
-              'অর্ডারটি অনুমোদিত নয়',
-              'আপনার পেমেন্টটি বর্তমানে অনুমোদিত অবস্থায় নেই। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।'
-            )
-          );
-        return;
-      }
-      if (order.deviceLockedByViolation || (order.deviceHash && order.deviceHash !== device.deviceHash)) {
-        if (!order.deviceLockedByViolation) {
-          storage.recordSoftwareStoreOrderDeviceViolation(order.id, device.deviceLabel);
+  app.get(
+    ['/api/software-store/download/:token', '/api/software-store/download/:token/:filename'],
+    async (req, res) => {
+      const isCheck = String(req.query.check || '') === '1';
+      const sendError = (status: number, title: string, message: string) => {
+        if (isCheck) {
+          res.status(status).json({ ok: false, error: message });
+          return;
         }
-        res
-          .status(403)
-          .type('html')
-          .send(
-            renderDownloadErrorHtml(
-              'ডিভাইস লক সক্রিয় রয়েছে',
-              'নিরাপত্তার স্বার্থে এই অর্ডারটি বর্তমানে লক করা রয়েছে। বৈধ ক্রেতা হলে অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।'
-            )
-          );
+        res.status(status).type('html').send(renderDownloadErrorHtml(title, message));
+      };
+
+      const ticket = verifySoftwareDownloadTicket(req.params.token);
+      if (!ticket) {
+        sendError(
+          403,
+          'ডাউনলোড লিঙ্কের মেয়াদ শেষ হয়েছে',
+          'নিরাপত্তার স্বার্থে ডাউনলোড সেশনের মেয়াদ ১৫ মিনিট। অনুগ্রহ করে সফটওয়্যার স্টোরে ফিরে গিয়ে পেজটি রিফ্রেশ করে পুনরায় ডাউনলোড বাটনে ক্লিক করুন।'
+        );
         return;
       }
-    }
 
-    try {
-      await pipeUpstreamDownloadToResponse(res, item.downloadUrl, item.title);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'ডাউনলোড সার্ভারে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
-      if (!res.headersSent) {
-        res
-          .status(502)
-          .type('html')
-          .send(renderDownloadErrorHtml('ডাউনলোড শুরু করা যায়নি', msg));
-      } else {
-        res.end();
+      const device = resolveDeviceIdentity(req, res, { issueCookieIfMissing: false });
+      const item = storage.getSoftwareStoreItemById(ticket.softwareId);
+      if (!item || !item.isActive || !item.downloadUrl?.trim()) {
+        sendError(
+          404,
+          'সফটওয়্যার ফাইল প্রস্তুত হচ্ছে',
+          'এই সফটওয়্যারটির ফাইলটি এখনো প্রস্তুত হয়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন অথবা আমাদের সাপোর্টে যোগাযোগ করুন।'
+        );
+        return;
+      }
+
+      // Check signed device hash matches the requesting browser/device
+      if (ticket.deviceHash !== device.deviceHash) {
+        if (ticket.orderId) {
+          const order = storage.getSoftwareStoreOrderForDownload(ticket.orderId);
+          const attempts = storage.recordSoftwareStoreOrderDeviceViolation(
+            ticket.orderId,
+            device.deviceLabel
+          );
+          storage.addSupportAuditLog({
+            actorUserId: req.identity?.user?.id || 'guest',
+            actorName: order?.buyerName || order?.buyerEmail || 'Unknown',
+            actorRole: 'system',
+            action: 'device_lock_violation_proxy_download',
+            summary: `Blocked shared download ticket for "${item.title}" from ${device.deviceLabel} (${device.deviceCode}). Attempt #${attempts}.`,
+          });
+          emitAdminStudentActivity({
+            activityKind: 'device_lock_alert',
+            isCall: false,
+            targetTab: 'software_store',
+            studentLabel: order?.buyerName || order?.buyerEmail || 'Buyer',
+            previewText: `সতর্কতা: অন্য ডিভাইস (${device.deviceLabel}) থেকে "${item.title}" ডাউনলোড লিংক খোলার চেষ্টা ব্লক ও লক করা হয়েছে!`,
+          });
+        }
+        sendError(
+          403,
+          'অন্য ডিভাইস থেকে ডাউনলোড ব্লক করা হয়েছে',
+          'এই ডাউনলোড সেশনটি কেবল ক্রেতার নিবন্ধিত ডিভাইসের জন্যই সীমাবদ্ধ। অন্য ডিভাইস থেকে ডাউনলোডের চেষ্টা করায় অর্ডারটি স্বয়ংক্রিয়ভাবে লক করে দেওয়া হয়েছে।'
+        );
+        return;
+      }
+
+      // Re-issue hb_device cookie during verified pre-flight check so immediate file navigation matches deviceHash
+      if (isCheck) {
+        const cookies = parseCookies(req);
+        if (!cookies[DEVICE_COOKIE_NAME] && device.rawDeviceId) {
+          setCookie(req, res, DEVICE_COOKIE_NAME, device.rawDeviceId, {
+            maxAgeSeconds: 60 * 60 * 24 * 365,
+          });
+        }
+      }
+
+      // Re-verify live paid order approval & device binding in SQLite
+      if (item.offerPriceBdt > 0) {
+        if (!ticket.orderId) {
+          sendError(
+            403,
+            'অনুমোদিত অর্ডার পাওয়া যায়নি',
+            'এই সফটওয়্যারটি ডাউনলোড করতে আগে পেমেন্ট সম্পন্ন করে অনুমোদন নিন।'
+          );
+          return;
+        }
+        const order = storage.getSoftwareStoreOrderForDownload(ticket.orderId);
+        if (!order || order.softwareId !== item.id || order.status !== 'approved') {
+          sendError(
+            403,
+            'অর্ডারটি অনুমোদিত নয়',
+            'আপনার পেমেন্টটি বর্তমানে অনুমোদিত অবস্থায় নেই। অনুগ্রহ করে আমাদের সাপোর্টে যোগাযোগ করুন।'
+          );
+          return;
+        }
+        if (order.deviceLockedByViolation || (order.deviceHash && order.deviceHash !== device.deviceHash)) {
+          if (!order.deviceLockedByViolation) {
+            storage.recordSoftwareStoreOrderDeviceViolation(order.id, device.deviceLabel);
+          }
+          sendError(
+            403,
+            'ডিভাইস লক সক্রিয় রয়েছে',
+            'নিরাপত্তার স্বার্থে এই অর্ডারটি বর্তমানে লক করা রয়েছে। বৈধ ক্রেতা হলে অনুগ্রহ করে আমাদের সাপোর্টে যোগাযোগ করুন।'
+          );
+          return;
+        }
+      }
+
+      if (isCheck) {
+        try {
+          const probe = await probeUpstreamDownload(item.downloadUrl, item.title);
+          res.json({
+            ok: true,
+            provider: probe.provider,
+            fileName: probe.fileName,
+            contentType: probe.contentType,
+            contentLength: probe.contentLength,
+          });
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'ডাউনলোড সার্ভারে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+          res.status(502).json({ ok: false, error: msg });
+        }
+        return;
+      }
+
+      try {
+        await pipeUpstreamDownloadToResponse(res, item.downloadUrl, item.title);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'ডাউনলোড সার্ভারে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+        if (!res.headersSent) {
+          res
+            .status(502)
+            .type('html')
+            .send(renderDownloadErrorHtml('ডাউনলোড শুরু করা যায়নি', msg));
+        } else {
+          res.end();
+        }
       }
     }
-  });
+  );
 
   app.get('/api/integration/public-schema', (_req, res) => {
     res.json(getExternalWebsiteIntegrationArchitectureSummary());
@@ -2761,6 +2781,27 @@ async function startServer() {
       res.status(422).json({
         error: 'লিংক থেকে থাম্বনেইল আনা যায়নি। অনুগ্রহ করে সরাসরি ছবি আপলোড করুন অথবা অন্য লিংক দিন।',
       });
+    }
+  });
+
+  app.post('/api/admin/software-store/test-download-link', requireAdmin, async (req, res) => {
+    const downloadUrl =
+      typeof req.body?.downloadUrl === 'string' ? req.body.downloadUrl.trim() : '';
+    const title =
+      typeof req.body?.title === 'string' ? req.body.title.trim() : 'software-download';
+    if (!downloadUrl) {
+      res.status(400).json({ error: 'অনুগ্রহ করে প্রথমে একটি ডাউনলোড লিংক দিন।' });
+      return;
+    }
+    try {
+      const probe = await probeUpstreamDownload(downloadUrl, title || 'software-download');
+      res.json(probe);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'লিংকটি যাচাই করা যায়নি। অনুগ্রহ করে লিংক ও শেয়ারিং পারমিশন পরীক্ষা করুন।';
+      res.status(422).json({ error: msg });
     }
   });
 

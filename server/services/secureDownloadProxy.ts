@@ -3,8 +3,8 @@ import net from 'node:net';
 import { Readable } from 'node:stream';
 import type { Response } from 'express';
 
-const MAX_REDIRECTS = 5;
-const FETCH_TIMEOUT_MS = 25_000;
+const MAX_REDIRECTS = 6;
+const FETCH_TIMEOUT_MS = 40_000;
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -79,6 +79,19 @@ export async function assertSafeDownloadUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+export function isGoogleDriveFolderUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && host !== 'docs.google.com') {
+      return false;
+    }
+    return /\/(?:drive\/(?:u\/\d+\/)?)?folders\/[a-zA-Z0-9_-]+/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function extractGoogleDriveFileId(rawUrl: string): string | null {
   try {
     const u = new URL(rawUrl);
@@ -88,6 +101,9 @@ export function extractGoogleDriveFileId(rawUrl: string): string | null {
       host !== 'docs.google.com' &&
       host !== 'drive.usercontent.google.com'
     ) {
+      return null;
+    }
+    if (/\/(?:drive\/(?:u\/\d+\/)?)?folders\//i.test(u.pathname)) {
       return null;
     }
     const pathMatch = u.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
@@ -106,6 +122,11 @@ export function normalizeDirectDownloadUrl(rawUrl: string): {
   gdriveId?: string;
 } {
   const trimmed = rawUrl.trim();
+  if (isGoogleDriveFolderUrl(trimmed)) {
+    throw new Error(
+      'এটি একটি Google Drive ফোল্ডারের লিংক। ফোল্ডার সরাসরি ডাউনলোড করা যায় না—অনুগ্রহ করে পুরো ফোল্ডারটি ZIP করে Google Drive-এ আপলোড করুন এবং সেই একক ফাইলের লিংক ("Anyone with the link" → "Viewer") ব্যবহার করুন।'
+    );
+  }
   const gdriveId = extractGoogleDriveFileId(trimmed);
   if (gdriveId) {
     return {
@@ -144,10 +165,11 @@ export function normalizeDirectDownloadUrl(rawUrl: string): {
 
 async function fetchWithSafeRedirects(
   startUrl: string,
-  extraHeaders: Record<string, string> = {}
-): Promise<{ response: globalThis.Response; finalUrl: string }> {
+  extraHeaders: Record<string, string> = {},
+  initialCookieJar = ''
+): Promise<{ response: globalThis.Response; finalUrl: string; cookieJar: string }> {
   let currentUrl = startUrl;
-  let cookieJar = '';
+  let cookieJar = initialCookieJar;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     await assertSafeDownloadUrl(currentUrl);
@@ -170,6 +192,11 @@ async function fetchWithSafeRedirects(
         headers,
         signal: controller.signal,
       });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('ডাউনলোড সার্ভার থেকে সাড়া পেতে অতিরিক্ত সময় লেগেছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -193,7 +220,7 @@ async function fetchWithSafeRedirects(
       continue;
     }
 
-    return { response, finalUrl: currentUrl };
+    return { response, finalUrl: currentUrl, cookieJar };
   }
 
   throw new Error('ডাউনলোড লিঙ্কে অতিরিক্ত রিডাইরেক্ট পাওয়া গেছে।');
@@ -208,17 +235,71 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&gt;/g, '>');
 }
 
-function extractGdriveConfirmUrl(html: string, fallbackId: string): string | null {
-  const formMatch = html.match(/action="(https:\/\/drive\.usercontent\.google\.com\/download[^"]*)"/i);
-  if (formMatch) {
-    const base = new URL(decodeHtmlEntities(formMatch[1]));
-    const inputRegex = /<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = inputRegex.exec(html))) {
-      base.searchParams.set(decodeHtmlEntities(m[1]), decodeHtmlEntities(m[2]));
+function parseHtmlAttributes(tag: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRegex = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRegex.exec(tag))) {
+    const key = m[1].toLowerCase();
+    const val = m[2] ?? m[3] ?? m[4] ?? '';
+    attrs[key] = decodeHtmlEntities(val);
+  }
+  return attrs;
+}
+
+export function extractGdriveConfirmUrl(html: string, fallbackId: string): string | null {
+  const formRegex = /<form\b[^>]*action\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/form>/gi;
+  let formMatch: RegExpExecArray | null;
+  while ((formMatch = formRegex.exec(html))) {
+    const rawAction = decodeHtmlEntities(formMatch[1] ?? formMatch[2] ?? '');
+    if (!/^https:\/\/(?:drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc)/i.test(rawAction)) {
+      continue;
+    }
+    const base = new URL(rawAction);
+    const formBody = formMatch[3] || '';
+    const inputRegex = /<input\b[^>]*>/gi;
+    let inputMatch: RegExpExecArray | null;
+    while ((inputMatch = inputRegex.exec(formBody))) {
+      const attrs = parseHtmlAttributes(inputMatch[0]);
+      if (attrs.name && (attrs.type === undefined || attrs.type.toLowerCase() === 'hidden')) {
+        base.searchParams.set(attrs.name, attrs.value ?? '');
+      }
+    }
+    if (!base.searchParams.has('id')) {
+      base.searchParams.set('id', fallbackId);
     }
     return base.toString();
   }
+
+  // Direct standalone confirm action fallback (without matching closing </form>)
+  const looseAction = html.match(
+    /action\s*=\s*(?:"(https:\/\/(?:drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc)[^"]*)"|'(https:\/\/(?:drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc)[^']*)')/i
+  );
+  if (looseAction) {
+    const rawAction = decodeHtmlEntities(looseAction[1] ?? looseAction[2] ?? '');
+    const base = new URL(rawAction);
+    const inputRegex = /<input\b[^>]*>/gi;
+    let inputMatch: RegExpExecArray | null;
+    while ((inputMatch = inputRegex.exec(html))) {
+      const attrs = parseHtmlAttributes(inputMatch[0]);
+      if (attrs.name && (attrs.type || '').toLowerCase() === 'hidden') {
+        base.searchParams.set(attrs.name, attrs.value ?? '');
+      }
+    }
+    if (!base.searchParams.has('id')) {
+      base.searchParams.set('id', fallbackId);
+    }
+    return base.toString();
+  }
+
+  const hrefMatch = html.match(
+    /href\s*=\s*(?:"(\/uc\?[^"]*confirm=[^"]*|https:\/\/(?:drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc)\?[^"]*confirm=[^"]*)"|'(\/uc\?[^']*confirm=[^']*|https:\/\/(?:drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc)\?[^']*confirm=[^']*)')/i
+  );
+  if (hrefMatch) {
+    const rawHref = decodeHtmlEntities(hrefMatch[1] ?? hrefMatch[2] ?? '');
+    return new URL(rawHref, 'https://drive.google.com').toString();
+  }
+
   const confirmMatch = html.match(/confirm=([0-9A-Za-z_-]+)/i);
   const uuidMatch = html.match(/uuid=([0-9A-Za-z_-]+)/i);
   if (confirmMatch) {
@@ -230,6 +311,23 @@ function extractGdriveConfirmUrl(html: string, fallbackId: string): string | nul
     return u.toString();
   }
   return null;
+}
+
+function isGoogleDriveRestrictedHtml(html: string, finalUrl: string): boolean {
+  if (/accounts\.google\.com|ServiceLogin/i.test(finalUrl)) {
+    return true;
+  }
+  return (
+    /You need access|Request access|Sign in - Google Accounts|Sign in to continue to Google Drive|drive-access-denied/i.test(
+      html
+    ) || /accounts\.google\.com\/ServiceLogin/i.test(html)
+  );
+}
+
+function isGoogleDriveNotFoundHtml(html: string): boolean {
+  return /Sorry,\s*the file you have requested does not exist|File is in owner(?:'|&#39;)s trash|Page Not Found/i.test(
+    html
+  );
 }
 
 function extractMediaFireDirectUrl(html: string): string | null {
@@ -288,37 +386,113 @@ export async function resolveUpstreamFileStream(
   fallbackTitle: string
 ): Promise<{
   ok: true;
+  provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
   response: globalThis.Response;
   fileName: string;
   contentType: string;
   contentLength: string | null;
 }> {
   const normalized = normalizeDirectDownloadUrl(rawSourceUrl);
-  let { response, finalUrl } = await fetchWithSafeRedirects(normalized.url);
+  let { response, finalUrl, cookieJar } = await fetchWithSafeRedirects(normalized.url);
 
-  if (!response.ok) {
+  // Fallback to drive.google.com/uc if drive.usercontent.google.com fails on non-OK status
+  if (!response.ok && normalized.provider === 'gdrive' && normalized.gdriveId) {
+    const statusBeforeFallback = response.status;
+    await response.body?.cancel().catch(() => undefined);
+    const ucUrl = `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(normalized.gdriveId)}`;
+    const fallbackRes = await fetchWithSafeRedirects(ucUrl, {}, cookieJar);
+    response = fallbackRes.response;
+    finalUrl = fallbackRes.finalUrl;
+    cookieJar = fallbackRes.cookieJar;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      if (statusBeforeFallback === 404 || response.status === 404) {
+        throw new Error(
+          'Google Drive-এ এই ফাইলটি পাওয়া যায়নি অথবা মুছে ফেলা হয়েছে। অনুগ্রহ করে সঠিক ও সক্রিয় ফাইল লিংক ব্যবহার করুন।'
+        );
+      }
+      if (statusBeforeFallback === 401 || statusBeforeFallback === 403 || response.status === 401 || response.status === 403) {
+        throw new Error(
+          'Google Drive ফাইলটি প্রাইভেট বা সীমাবদ্ধ রয়েছে। Share সেটিংসে "Anyone with the link" → "Viewer" চালু করুন।'
+        );
+      }
+      throw new Error(
+        `Google Drive থেকে ফাইলটি ডাউনলোড করা যায়নি (Status: ${response.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`
+      );
+    }
+  } else if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(
-      `ফাইল হোস্টিং সার্ভার থেকে ফাইলটি পাওয়া যায়নি (Status: ${response.status})। অনুগ্রহ করে অ্যাডমিনকে লিংকটি যাচাই করতে বলুন।`
+      `ফাইল সার্ভার থেকে ফাইলটি পাওয়া যায়নি (Status: ${response.status})। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।`
     );
   }
 
   let contentType = (response.headers.get('content-type') || '').toLowerCase();
 
-  // If Google Drive returns its large-file confirmation HTML page, follow the confirm form automatically
+  // Handle Google Drive HTML responses: restricted/login, not-found, large-file confirm form, or uc fallback
   if (contentType.includes('text/html') && normalized.provider === 'gdrive' && normalized.gdriveId) {
-    const html = await response.text();
+    let html = await response.text();
+    if (isGoogleDriveNotFoundHtml(html)) {
+      throw new Error(
+        'Google Drive-এ এই ফাইলটি পাওয়া যায়নি অথবা মুছে ফেলা হয়েছে। অনুগ্রহ করে সঠিক ও সক্রিয় ফাইল লিংক ব্যবহার করুন।'
+      );
+    }
+    if (isGoogleDriveRestrictedHtml(html, finalUrl)) {
+      throw new Error(
+        'Google Drive ফাইলটি বর্তমানে প্রাইভেট/রেস্ট্রিক্টেড রয়েছে। ডাউনলোড চালু করতে ফাইলটির Share সেটিংসে "Anyone with the link" → "Viewer" করে দিন।'
+      );
+    }
+
     const confirmUrl = extractGdriveConfirmUrl(html, normalized.gdriveId);
     if (confirmUrl) {
-      const retry = await fetchWithSafeRedirects(confirmUrl);
+      const retry = await fetchWithSafeRedirects(confirmUrl, {}, cookieJar);
       response = retry.response;
       finalUrl = retry.finalUrl;
+      cookieJar = retry.cookieJar;
       contentType = (response.headers.get('content-type') || '').toLowerCase();
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
         throw new Error(
-          'Google Drive থেকে ফাইলটি ডাউনলোড করা যায়নি। অনুগ্রহ করে নিশ্চিত করুন ফাইলটি শেয়ারিংয়ে উন্মুক্ত আছে অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।'
+          'Google Drive থেকে ফাইলটি ডাউনলোড করা যায়নি। অনুগ্রহ করে নিশ্চিত করুন ফাইলটি "Anyone with the link" → "Viewer" হিসেবে শেয়ার করা আছে।'
         );
+      }
+      if (contentType.includes('text/html')) {
+        html = await response.text();
+        if (isGoogleDriveRestrictedHtml(html, finalUrl)) {
+          throw new Error(
+            'Google Drive ফাইলটি বর্তমানে প্রাইভেট/রেস্ট্রিক্টেড রয়েছে। Share সেটিংসে "Anyone with the link" → "Viewer" চালু করুন।'
+          );
+        }
+      }
+    } else {
+      // One more attempt via classic uc endpoint if primary usercontent page returned HTML without a confirm form
+      const ucFallback = `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(normalized.gdriveId)}`;
+      const retryUc = await fetchWithSafeRedirects(ucFallback, {}, cookieJar);
+      response = retryUc.response;
+      finalUrl = retryUc.finalUrl;
+      cookieJar = retryUc.cookieJar;
+      contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (response.ok && contentType.includes('text/html')) {
+        html = await response.text();
+        if (isGoogleDriveNotFoundHtml(html)) {
+          throw new Error(
+            'Google Drive-এ এই ফাইলটি পাওয়া যায়নি অথবা মুছে ফেলা হয়েছে। অনুগ্রহ করে সঠিক ফাইল লিংক ব্যবহার করুন।'
+          );
+        }
+        if (isGoogleDriveRestrictedHtml(html, finalUrl)) {
+          throw new Error(
+            'Google Drive ফাইলটি বর্তমানে প্রাইভেট/রেস্ট্রিক্টেড রয়েছে। Share সেটিংসে "Anyone with the link" → "Viewer" চালু করুন।'
+          );
+        }
+        const confirmFromUc = extractGdriveConfirmUrl(html, normalized.gdriveId);
+        if (confirmFromUc) {
+          const retry2 = await fetchWithSafeRedirects(confirmFromUc, {}, cookieJar);
+          response = retry2.response;
+          finalUrl = retry2.finalUrl;
+          contentType = (response.headers.get('content-type') || '').toLowerCase();
+        }
+      } else if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
       }
     }
   }
@@ -328,7 +502,7 @@ export async function resolveUpstreamFileStream(
     const html = await response.text();
     const directUrl = extractMediaFireDirectUrl(html);
     if (directUrl) {
-      const retry = await fetchWithSafeRedirects(directUrl);
+      const retry = await fetchWithSafeRedirects(directUrl, {}, cookieJar);
       response = retry.response;
       finalUrl = retry.finalUrl;
       contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -338,8 +512,13 @@ export async function resolveUpstreamFileStream(
   // Never serve an HTML login/CAPTCHA page as a fake downloaded software file!
   if (contentType.includes('text/html')) {
     await response.body?.cancel().catch(() => undefined);
+    if (normalized.provider === 'gdrive') {
+      throw new Error(
+        'Google Drive সরাসরি ফাইল ডাউনলোড করতে দেয়নি (হয়তো ডাউনলোড কোটা সাময়িকভাবে পূর্ণ, ফাইলটি প্রাইভেট, অথবা এটি একটি ফোল্ডার)। দয়া করে ফাইলটি "Anyone with the link" → "Viewer" করুন অথবা ZIP হিসেবে শেয়ার করুন।'
+      );
+    }
     throw new Error(
-      'এই বাহ্যিক ওয়েবসাইটটি সরাসরি সার্ভার ডাউনলোড অনুমতি দেয় না (লগইন বা ক্যাপচা পেজ দেখিয়েছে)। অনুগ্রহ করে অ্যাডমিন প্যানেলে সরাসরি ফাইল লিংক, Google Drive, Dropbox বা GitHub Release লিংক যুক্ত করুন।'
+      'এই ফাইল লিংকটি সরাসরি ডাউনলোড অনুমতি দেয় না (লগইন বা ক্যাপচা পেজ দেখিয়েছে)। অনুগ্রহ করে সরাসরি ফাইল লিংক, Google Drive (Anyone with the link), Dropbox বা GitHub Release লিংক ব্যবহার করুন।'
     );
   }
 
@@ -351,10 +530,32 @@ export async function resolveUpstreamFileStream(
 
   return {
     ok: true,
+    provider: normalized.provider,
     response,
     fileName,
     contentType: safeContentType,
     contentLength: response.headers.get('content-length'),
+  };
+}
+
+export async function probeUpstreamDownload(
+  rawSourceUrl: string,
+  fallbackTitle: string
+): Promise<{
+  ok: true;
+  provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
+  fileName: string;
+  contentType: string;
+  contentLength: string | null;
+}> {
+  const resolved = await resolveUpstreamFileStream(rawSourceUrl, fallbackTitle);
+  await resolved.response.body?.cancel().catch(() => undefined);
+  return {
+    ok: true,
+    provider: resolved.provider,
+    fileName: resolved.fileName,
+    contentType: resolved.contentType,
+    contentLength: resolved.contentLength,
   };
 }
 
@@ -411,9 +612,10 @@ export function renderDownloadErrorHtml(title: string, message: string): string 
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
   return `<!doctype html>
-<html lang="bn">
+<html lang="bn" translate="no">
 <head>
   <meta charset="utf-8" />
+  <meta name="google" content="notranslate" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${esc(title)}</title>
   <style>

@@ -207,11 +207,17 @@ export function SoftwareStoreAdminTab({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [testingDownloadLink, setTestingDownloadLink] = useState(false);
+  const [downloadLinkCheck, setDownloadLinkCheck] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const hydrateDraft = useCallback(
     (item: SoftwareStoreItemRecord | null, existingItems?: SoftwareStoreItemRecord[]) => {
       setThumbnailErrorPreview(false);
       setThumbnailStatus(null);
+      setDownloadLinkCheck(null);
       if (!item) {
         const list = existingItems ?? items;
         const nextOrder =
@@ -968,24 +974,99 @@ export function SoftwareStoreAdminTab({
                   <input
                     type="url"
                     value={draft.downloadUrl}
-                    onChange={(e) => setDraft({ ...draft, downloadUrl: e.target.value })}
+                    onChange={(e) => {
+                      setDownloadLinkCheck(null);
+                      setDraft({ ...draft, downloadUrl: e.target.value });
+                    }}
                     placeholder="Google Drive, Dropbox, OneDrive, MediaFire, GitHub Releases বা সরাসরি ফাইল লিংক"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   />
                   {isSafeHttpUrl(draft.downloadUrl) && (
-                    <a
-                      href={draft.downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:text-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                      title="লিংক টেস্ট করুন"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
+                    <>
+                      <button
+                        type="button"
+                        disabled={testingDownloadLink}
+                        onClick={() => {
+                          setTestingDownloadLink(true);
+                          setDownloadLinkCheck(null);
+                          void api
+                            .testAdminSoftwareStoreDownloadLink({
+                              downloadUrl: draft.downloadUrl.trim(),
+                              title: draft.title.trim() || undefined,
+                            })
+                            .then((res) => {
+                              const bytes = res.contentLength ? Number(res.contentLength) : NaN;
+                              const sizeLabel =
+                                Number.isFinite(bytes) && bytes > 0
+                                  ? bytes >= 1024 * 1024
+                                    ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+                                    : `${Math.max(1, Math.round(bytes / 1024))} KB`
+                                  : 'সাইজ অজানা';
+                              const providerName =
+                                res.provider === 'gdrive'
+                                  ? 'Google Drive'
+                                  : res.provider === 'dropbox'
+                                    ? 'Dropbox'
+                                    : res.provider === 'onedrive'
+                                      ? 'OneDrive'
+                                      : res.provider === 'mediafire'
+                                        ? 'MediaFire'
+                                        : 'Direct URL';
+                              setDownloadLinkCheck({
+                                type: 'success',
+                                text: `লিংক সক্রিয় আছে (${providerName}) · ফাইল: ${res.fileName} (${sizeLabel})`,
+                              });
+                            })
+                            .catch((err) => {
+                              setDownloadLinkCheck({
+                                type: 'error',
+                                text:
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'লিংকটি যাচাই করা যায়নি। শেয়ারিং পারমিশন পরীক্ষা করুন।',
+                              });
+                            })
+                            .finally(() => setTestingDownloadLink(false));
+                        }}
+                        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-300"
+                        title="সার্ভার থেকে ডাউনলোড লিংকটি কাজ করে কিনা যাচাই করুন"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${testingDownloadLink ? 'animate-spin' : ''}`}
+                        />
+                        <span>{testingDownloadLink ? 'যাচাই…' : 'লিংক যাচাই'}</span>
+                      </button>
+                      <a
+                        href={draft.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:text-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        title="ব্রাউজারে লিংক খুলুন"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                      </a>
+                    </>
                   )}
                 </div>
+                {downloadLinkCheck && (
+                  <div
+                    role="status"
+                    className={`mt-1.5 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-relaxed ${
+                      downloadLinkCheck.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300'
+                    }`}
+                  >
+                    {downloadLinkCheck.type === 'success' ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{downloadLinkCheck.text}</span>
+                  </div>
+                )}
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  ক্রেতা কখনো এই মূল লিংকটি দেখতে পাবে না। অ্যাপ্রুভ হলে আমাদের ওয়েবসাইট থেকেই ফাইলটি সরাসরি ডাউনলোড হবে (Google Drive, Dropbox, OneDrive, MediaFire, GitHub Releases, বা যেকোনো সরাসরি .zip/.exe/.apk/.pdf লিংক সমর্থিত)।
+                  ক্রেতা কখনো এই মূল লিংকটি দেখতে পাবে না। Google Drive ব্যবহার করলে ফাইলটি ZIP করে একক ফাইল হিসেবে আপলোড করুন এবং Share → &ldquo;Anyone with the link&rdquo; → &ldquo;Viewer&rdquo; চালু করে <strong>লিংক যাচাই</strong> বাটনে ক্লিক করুন।
                 </p>
               </div>
             </div>
