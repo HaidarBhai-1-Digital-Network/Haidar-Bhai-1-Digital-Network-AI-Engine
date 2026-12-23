@@ -3131,6 +3131,7 @@ async function startServer() {
       return;
     }
     broadcastPendingRequestsUpdated();
+    broadcastCatalogUpdated('software_store');
     res.json({ order });
   });
 
@@ -3147,6 +3148,7 @@ async function startServer() {
       return;
     }
     broadcastPendingRequestsUpdated();
+    broadcastCatalogUpdated('software_store');
     res.json({ order });
   });
 
@@ -3164,6 +3166,7 @@ async function startServer() {
       summary: `Reset device lock for Software Store order ${order.bkashTrxId} (${order.buyerEmail} - ${order.softwareTitle}).`,
     });
     broadcastPendingRequestsUpdated();
+    broadcastCatalogUpdated('software_store');
     res.json({ order });
   });
 
@@ -3174,6 +3177,7 @@ async function startServer() {
       return;
     }
     broadcastPendingRequestsUpdated();
+    broadcastCatalogUpdated('software_store');
     res.json({ ok: true });
   });
 
@@ -3833,6 +3837,7 @@ async function startServer() {
         summary: `Approved Paid Student request for ${outcome.request.email} [Order/TrxID: ${outcome.request.orderId}]`,
       });
       broadcastPendingRequestsUpdated();
+      broadcastCatalogUpdated('paid_verification');
       res.json({
         ...outcome,
         pendingCount: storage.countPendingPaidVerificationRequests(),
@@ -3866,6 +3871,7 @@ async function startServer() {
       summary: `Rejected Paid Student request for ${outcome.request.email} [Order/TrxID: ${outcome.request.orderId}]${adminNote ? ` (${adminNote})` : ''}`,
     });
     broadcastPendingRequestsUpdated();
+    broadcastCatalogUpdated('paid_verification');
     res.json({
       ...outcome,
       pendingCount: storage.countPendingPaidVerificationRequests(),

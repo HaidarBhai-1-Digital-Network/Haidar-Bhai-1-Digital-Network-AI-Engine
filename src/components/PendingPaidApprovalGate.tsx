@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { toast } from '../lib/toast';
 import type { CompanyProfile, PaidVerificationRequest, User } from '../types';
@@ -60,6 +60,25 @@ export function PendingPaidApprovalGate({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  // Automatically check approval status silently every 5s and on tab focus (no manual refresh needed)
+  useEffect(() => {
+    const runSilentCheck = () => {
+      if (document.visibilityState === 'visible') {
+        void onRefresh().catch(() => {});
+      }
+    };
+    const timer = window.setInterval(runSilentCheck, 5000);
+    window.addEventListener('focus', runSilentCheck);
+    document.addEventListener('visibilitychange', runSilentCheck);
+    window.addEventListener('hb1:catalog-updated', runSilentCheck);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', runSilentCheck);
+      document.removeEventListener('visibilitychange', runSilentCheck);
+      window.removeEventListener('hb1:catalog-updated', runSilentCheck);
+    };
+  }, [onRefresh]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

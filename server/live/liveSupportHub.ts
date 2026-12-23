@@ -120,7 +120,14 @@ export function broadcastToStaffLobby(payload: unknown) {
 }
 
 export function broadcastCatalogUpdated(
-  kind: 'courses' | 'software' | 'software_store' | 'knowledge' | 'company_profile' | 'website_sync'
+  kind:
+    | 'courses'
+    | 'software'
+    | 'software_store'
+    | 'knowledge'
+    | 'company_profile'
+    | 'website_sync'
+    | 'paid_verification'
 ) {
   const payload = {
     type: 'catalog:updated',

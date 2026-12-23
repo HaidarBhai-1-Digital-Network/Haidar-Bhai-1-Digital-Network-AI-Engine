@@ -836,16 +836,7 @@ export function renderFolderFilesHtml(
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
-  const rows = files
-    .map(
-      (f, idx) => `
-      <a class="file-row" href="${esc(f.downloadUrl)}">
-        <span class="idx">${idx + 1}</span>
-        <span class="fname">${esc(f.fileName)}</span>
-        <span class="btn">ডাউনলোড</span>
-      </a>`
-    )
-    .join('');
+  const safeUrlsJson = JSON.stringify(files.map((f) => f.downloadUrl)).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="bn" translate="no">
 <head>
@@ -855,25 +846,60 @@ export function renderFolderFilesHtml(
   <title>${esc(title)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; background: #0b0f17; color: #f1f5f9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
-    .card { width: 100%; max-width: 520px; background: #111827; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
-    h1 { font-size: 18px; margin: 0 0 6px; color: #5eead4; }
-    p { font-size: 13px; color: #94a3b8; margin: 0 0 18px; }
-    .list { display: flex; flex-direction: column; gap: 10px; }
-    .file-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #0f172a; border: 1px solid #1e293b; color: #f8fafc; text-decoration: none; transition: border-color .15s; }
-    .file-row:hover { border-color: #14b8a6; }
-    .idx { width: 24px; height: 24px; border-radius: 8px; background: rgba(20,184,166,.15); color: #5eead4; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .fname { flex: 1; font-size: 13px; font-weight: 600; word-break: break-word; }
-    .btn { background: #0f766e; color: #fff; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 8px; flex-shrink: 0; }
+    .card { width: 100%; max-width: 480px; background: #111827; border: 1px solid #334155; border-radius: 16px; padding: 24px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+    h1 { font-size: 18px; margin: 0 0 8px; color: #5eead4; }
+    p { font-size: 13px; line-height: 1.6; color: #94a3b8; margin: 0 0 18px; }
+    .status { font-size: 12px; color: #a7f3d0; margin: 0 0 14px; min-height: 18px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; background: linear-gradient(90deg,#059669,#0d9488); color: #fff; font-size: 13px; font-weight: 700; padding: 11px 22px; border: 0; border-radius: 10px; cursor: pointer; }
+    .btn:disabled { opacity: .65; cursor: wait; }
+    .tip { font-size: 11.5px; color: #cbd5e1; margin: 14px 0 0; line-height: 1.5; }
     .back { display: inline-block; margin-top: 18px; color: #94a3b8; font-size: 12px; text-decoration: none; }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>${esc(title)}</h1>
-    <p>এই প্যাকেজে মোট ${files.length}টি ফাইল রয়েছে। প্রতিটি ফাইলে ক্লিক করে নিরাপদে ডাউনলোড করুন।</p>
-    <div class="list">${rows}</div>
+    <p>ডাউনলোড শুরু হচ্ছে — এই প্যাকেজের সবগুলো (${files.length}টি) ফাইল একে একে নিজে থেকেই ডাউনলোড হয়ে যাবে।</p>
+    <div id="status" class="status">প্রস্তুত হচ্ছে…</div>
+    <button id="dlBtn" class="btn" type="button">ডাউনলোড করুন</button>
+    <div class="tip">সবগুলো ফাইল না এলে ব্রাউজারে Multiple Downloads &lsquo;Allow&rsquo; করে আবার ক্লিক করুন।</div>
     <a class="back" href="/">← ড্যাশবোর্ডে ফিরে যান</a>
   </div>
+  <script>
+    (function () {
+      var urls = ${safeUrlsJson};
+      var btn = document.getElementById('dlBtn');
+      var status = document.getElementById('status');
+      function triggerAll() {
+        btn.disabled = true;
+        var i = 0;
+        function next() {
+          if (i >= urls.length) {
+            status.textContent = urls.length + 'টি ফাইল ডাউনলোড শুরু হয়েছে।';
+            btn.textContent = 'আবার ডাউনলোড করুন';
+            btn.disabled = false;
+            return;
+          }
+          status.textContent = 'ডাউনলোড শুরু হচ্ছে… (' + (i + 1) + '/' + urls.length + ')';
+          var a = document.createElement('a');
+          a.href = urls[i];
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          i += 1;
+          if (i < urls.length) {
+            setTimeout(next, 700);
+          } else {
+            setTimeout(next, 250);
+          }
+        }
+        next();
+      }
+      btn.addEventListener('click', triggerAll);
+      setTimeout(triggerAll, 250);
+    })();
+  </script>
 </body>
 </html>`;
 }

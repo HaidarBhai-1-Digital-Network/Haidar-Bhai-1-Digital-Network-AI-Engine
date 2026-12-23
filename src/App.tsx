@@ -62,6 +62,7 @@ import {
   prefetchWelcomeVoiceAudio,
   startInstantWelcomePlayback,
 } from './lib/voiceAudioCache';
+import { toast } from './lib/toast';
 import type {
   AIModelDescriptor,
   AdminLobbyActivityEvent,
@@ -1329,10 +1330,14 @@ export default function App() {
           }
 
           if (msg.type === 'catalog:updated') {
-            void api
-              .getKnowledge()
-              .then((knowRes) => setKnowledgeData(knowRes))
-              .catch(() => {});
+            if (msg.kind === 'paid_verification') {
+              void loadBootstrapData();
+            } else {
+              void api
+                .getKnowledge()
+                .then((knowRes) => setKnowledgeData(knowRes))
+                .catch(() => {});
+            }
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('hb1:catalog-updated', { detail: msg }));
             }
@@ -1391,6 +1396,91 @@ export default function App() {
       window.clearInterval(timer);
     };
   }, []);
+
+  // Track pending software orders in background so students get an instant toast when Admin approves (even if store modal is closed)
+  const pendingSoftwareRef = useRef<Record<string, string>>({});
+  const wasPaidBlockedRef = useRef(false);
+
+  useEffect(() => {
+    if (wasPaidBlockedRef.current && !isPaidVerificationBlocked && user?.verificationStatus === 'verified') {
+      toast.success(
+        'অভিনন্দন! আপনার পেইড অ্যাকাউন্ট অনুমোদিত হয়েছে — সম্পূর্ণ ড্যাশবোর্ড চালু হয়েছে।',
+        6500
+      );
+    }
+    wasPaidBlockedRef.current = Boolean(isPaidVerificationBlocked);
+  }, [isPaidVerificationBlocked, user?.verificationStatus]);
+
+  useEffect(() => {
+    if (!authBootstrapped || workspaceMode !== 'student') return;
+    let cancelled = false;
+
+    const checkStoreApprovals = async (force = false) => {
+      if (!force && Object.keys(pendingSoftwareRef.current).length === 0) return;
+      try {
+        const res = await api.getSoftwareStoreItems();
+        if (cancelled) return;
+        const items = res.items || [];
+        const prev = pendingSoftwareRef.current;
+        const next: Record<string, string> = {};
+        for (const it of items) {
+          if (it.accessStatus === 'pending') {
+            next[it.id] = it.title;
+          } else if (prev[it.id] && it.accessStatus === 'approved') {
+            toast.success(
+              `"${it.title}" অনুমোদিত হয়েছে! এখনই ডাউনলোডের জন্য প্রস্তুত।`,
+              7000
+            );
+          } else if (prev[it.id] && it.accessStatus === 'rejected') {
+            toast.error(`"${it.title}"-এর পেমেন্ট যাচাই বাতিল হয়েছে।`, 5500);
+          }
+        }
+        pendingSoftwareRef.current = next;
+      } catch {
+        // Ignore transient network error during background check
+      }
+    };
+
+    void checkStoreApprovals(true);
+
+    const onCatalogEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ kind?: string }>).detail;
+      if (!detail?.kind || detail.kind === 'software_store') {
+        void checkStoreApprovals(true);
+      }
+    };
+    const onOrderSubmitted = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ softwareId?: string; title?: string }>).detail;
+      if (detail?.softwareId) {
+        pendingSoftwareRef.current[detail.softwareId] = detail.title || 'সফটওয়্যার';
+      }
+      void checkStoreApprovals(true);
+    };
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkStoreApprovals(false);
+      }
+    };
+
+    window.addEventListener('hb1:catalog-updated', onCatalogEvent);
+    window.addEventListener('hb1:store-order-submitted', onOrderSubmitted);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkStoreApprovals(false);
+      }
+    }, 6000);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hb1:catalog-updated', onCatalogEvent);
+      window.removeEventListener('hb1:store-order-submitted', onOrderSubmitted);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+      window.clearInterval(timer);
+    };
+  }, [authBootstrapped, workspaceMode, user?.id]);
 
   const handleVoiceConversationSync = useCallback(async (syncedConvId: string) => {
     try {
