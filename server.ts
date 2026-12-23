@@ -60,10 +60,13 @@ import {
 import { getCapabilityCatalog } from './server/services/capabilities.ts';
 import {
   formatStudentDownloadError,
+  isGoogleDriveFolderUrl,
+  listGoogleDriveFolderFiles,
   pipeUpstreamDownloadToResponse,
   probeUpstreamDownload,
   redactHostingDetailsForStudent,
   renderDownloadErrorHtml,
+  renderFolderFilesHtml,
 } from './server/services/secureDownloadProxy.ts';
 import { imageQuotaService } from './server/services/imageQuota.ts';
 import {
@@ -1647,11 +1650,111 @@ async function startServer() {
         }
       }
 
+      // Case A: Signed child ticket pointing to a specific file inside a Google Drive folder
+      if (ticket.driveFileId) {
+        if (!isGoogleDriveFolderUrl(item.downloadUrl)) {
+          sendError(
+            404,
+            'ফাইলটি পাওয়া যায়নি',
+            'ফাইলটি বর্তমানে প্রস্তুত করা হচ্ছে অথবা সাময়িকভাবে ডাউনলোড করা যাচ্ছে না। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+          );
+          return;
+        }
+        try {
+          const folderFiles = await listGoogleDriveFolderFiles(item.downloadUrl);
+          const matchedFile = folderFiles.find((f) => f.id === ticket.driveFileId);
+          if (!matchedFile) {
+            sendError(
+              404,
+              'ফাইলটি পাওয়া যায়নি',
+              'ফাইলটি বর্তমানে আপডেট করা হচ্ছে। অনুগ্রহ করে পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।'
+            );
+            return;
+          }
+          const singleFileUrl = `https://drive.google.com/file/d/${encodeURIComponent(matchedFile.id)}/view`;
+          if (isCheck) {
+            const probe = await probeUpstreamDownload(singleFileUrl, matchedFile.name);
+            res.json({
+              ok: true,
+              isFolder: false,
+              fileName: probe.fileName || matchedFile.name,
+              contentType: probe.contentType,
+              contentLength: probe.contentLength,
+            });
+            return;
+          }
+          await pipeUpstreamDownloadToResponse(res, singleFileUrl, matchedFile.name);
+        } catch (err) {
+          console.error('[SoftwareStoreDownload] Folder part failed for item', item.id, err);
+          const msg = formatStudentDownloadError(err);
+          if (isCheck) {
+            res.status(502).json({ ok: false, error: msg });
+          } else if (!res.headersSent) {
+            res.status(502).type('html').send(renderDownloadErrorHtml('ডাউনলোড শুরু করা যায়নি', msg));
+          } else {
+            res.end();
+          }
+        }
+        return;
+      }
+
+      // Case B: Folder download URL (returns signed per-part proxy links for multi-ZIP packs)
+      if (isGoogleDriveFolderUrl(item.downloadUrl)) {
+        try {
+          const folderFiles = await listGoogleDriveFolderFiles(item.downloadUrl);
+          const partLinks = folderFiles.map((f) => {
+            const partTicket = signSoftwareDownloadTicket({
+              softwareId: item.id,
+              orderId: ticket.orderId,
+              deviceHash: device.deviceHash,
+              driveFileId: f.id,
+              ttlSeconds: 1800,
+            });
+            const safePartName = f.name.replace(/[\\/:*?"<>|\r\n\t\0]/g, '_').trim().slice(0, 120) || 'software-part.zip';
+            return {
+              fileName: f.name,
+              downloadUrl: `/api/software-store/download/${encodeURIComponent(partTicket)}/${encodeURIComponent(safePartName)}`,
+            };
+          });
+
+          if (isCheck) {
+            res.json({
+              ok: true,
+              isFolder: true,
+              fileName: item.title,
+              files: partLinks,
+            });
+            return;
+          }
+
+          if (folderFiles.length === 1) {
+            const onlyFile = folderFiles[0];
+            const singleFileUrl = `https://drive.google.com/file/d/${encodeURIComponent(onlyFile.id)}/view`;
+            await pipeUpstreamDownloadToResponse(res, singleFileUrl, onlyFile.name);
+            return;
+          }
+
+          res.type('html').send(renderFolderFilesHtml(item.title, partLinks));
+        } catch (err) {
+          console.error('[SoftwareStoreDownload] Folder listing failed for item', item.id, err);
+          const msg = formatStudentDownloadError(err);
+          if (isCheck) {
+            res.status(502).json({ ok: false, error: msg });
+          } else if (!res.headersSent) {
+            res.status(502).type('html').send(renderDownloadErrorHtml('ডাউনলোড শুরু করা যায়নি', msg));
+          } else {
+            res.end();
+          }
+        }
+        return;
+      }
+
       if (isCheck) {
         try {
           const probe = await probeUpstreamDownload(item.downloadUrl, item.title);
           res.json({
             ok: true,
+            isFolder: false,
             fileName: probe.fileName,
             contentType: probe.contentType,
             contentLength: probe.contentLength,
@@ -2804,7 +2907,9 @@ async function startServer() {
       return;
     }
     try {
-      const probe = await probeUpstreamDownload(downloadUrl, title || 'software-download');
+      const probe = await probeUpstreamDownload(downloadUrl, title || 'software-download', {
+        bypassCache: true,
+      });
       res.json(probe);
     } catch (err) {
       const msg =

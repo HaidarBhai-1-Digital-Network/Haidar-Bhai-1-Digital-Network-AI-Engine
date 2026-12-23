@@ -140,19 +140,26 @@ export interface SoftwareDownloadTicketPayload {
   softwareId: string;
   orderId: string | null;
   deviceHash: string;
+  driveFileId?: string;
   exp: number;
 }
+
+const VALID_DRIVE_FILE_ID_RE = /^[a-zA-Z0-9_-]{10,120}$/;
 
 export function signSoftwareDownloadTicket(params: {
   softwareId: string;
   orderId: string | null;
   deviceHash: string;
+  driveFileId?: string;
   ttlSeconds?: number;
 }): string {
   const payload: SoftwareDownloadTicketPayload = {
     softwareId: params.softwareId,
     orderId: params.orderId,
     deviceHash: params.deviceHash,
+    ...(params.driveFileId && VALID_DRIVE_FILE_ID_RE.test(params.driveFileId)
+      ? { driveFileId: params.driveFileId }
+      : {}),
     exp: Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 900),
   };
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -185,6 +192,12 @@ export function verifySoftwareDownloadTicket(token: string): SoftwareDownloadTic
       typeof parsed.softwareId !== 'string' ||
       typeof parsed.deviceHash !== 'string' ||
       typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (
+      parsed.driveFileId !== undefined &&
+      (typeof parsed.driveFileId !== 'string' || !VALID_DRIVE_FILE_ID_RE.test(parsed.driveFileId))
     ) {
       return null;
     }

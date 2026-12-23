@@ -694,9 +694,11 @@ export const api = {
 
   async checkSoftwareStoreDownload(url: string): Promise<{
     ok: boolean;
+    isFolder?: boolean;
     fileName?: string;
     contentType?: string;
     contentLength?: string | null;
+    files?: Array<{ fileName: string; downloadUrl: string }>;
     error?: string;
   }> {
     const checkUrl = `${url}${url.includes('?') ? '&' : '?'}check=1`;
@@ -714,9 +716,18 @@ export const api = {
       if (res.ok && data?.ok) {
         return {
           ok: true,
+          isFolder: Boolean(data.isFolder),
           fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
           contentType: typeof data.contentType === 'string' ? data.contentType : undefined,
           contentLength: typeof data.contentLength === 'string' ? data.contentLength : null,
+          files: Array.isArray(data.files)
+            ? data.files
+                .filter(
+                  (f: any) =>
+                    f && typeof f.fileName === 'string' && typeof f.downloadUrl === 'string'
+                )
+                .map((f: any) => ({ fileName: f.fileName, downloadUrl: f.downloadUrl }))
+            : undefined,
         };
       }
       return {
@@ -745,10 +756,12 @@ export const api = {
   testAdminSoftwareStoreDownloadLink(payload: { downloadUrl: string; title?: string }) {
     return requestJson<{
       ok: true;
+      isFolder?: boolean;
       provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
       fileName: string;
       contentType: string;
       contentLength: string | null;
+      files?: Array<{ id: string; name: string }>;
     }>('/api/admin/software-store/test-download-link', {
       method: 'POST',
       body: JSON.stringify(payload),

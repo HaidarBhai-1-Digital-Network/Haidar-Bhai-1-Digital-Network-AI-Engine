@@ -143,6 +143,9 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
   // Pre-flight download state
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+  const [folderFilesByKey, setFolderFilesByKey] = useState<
+    Record<string, Array<{ fileName: string; downloadUrl: string }>>
+  >({});
 
   const loadStore = useCallback(async () => {
     setLoading(true);
@@ -262,6 +265,52 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
     }
   };
 
+  const triggerBrowserFileDownload = (href: string) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const handleStartPartDownload = async (partUrl: string, partName: string, partKey: string) => {
+    const safeUrl = resolveSafeDownloadHref(partUrl);
+    if (!safeUrl) {
+      setDownloadErrors((prev) => ({
+        ...prev,
+        [partKey]: 'ফাইলটি বর্তমানে প্রস্তুত নয়। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+      }));
+      return;
+    }
+    setDownloadingKey(partKey);
+    setDownloadErrors((prev) => {
+      if (!prev[partKey]) return prev;
+      const next = { ...prev };
+      delete next[partKey];
+      return next;
+    });
+    try {
+      const check = await api.checkSoftwareStoreDownload(safeUrl);
+      if (!check.ok) {
+        setDownloadErrors((prev) => ({
+          ...prev,
+          [partKey]:
+            check.error || 'ফাইলটি বর্তমানে ডাউনলোড করা যাচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        }));
+        return;
+      }
+      triggerBrowserFileDownload(safeUrl);
+    } catch {
+      setDownloadErrors((prev) => ({
+        ...prev,
+        [partKey]: `ডাউনলোড শুরু করতে সমস্যা হয়েছে (${partName})। কিছুক্ষণ পর আবার চেষ্টা করুন।`,
+      }));
+    } finally {
+      setDownloadingKey((curr) => (curr === partKey ? null : curr));
+    }
+  };
+
   const handleStartDownload = async (rawUrl: string, fallbackTitle: string, key: string) => {
     const safeUrl = resolveSafeDownloadHref(rawUrl);
     if (!safeUrl) {
@@ -288,17 +337,24 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
         }));
         return;
       }
+      if (check.isFolder && check.files && check.files.length > 0) {
+        if (check.files.length === 1) {
+          const single = check.files[0];
+          const singleSafe = resolveSafeDownloadHref(single.downloadUrl);
+          if (singleSafe) {
+            triggerBrowserFileDownload(singleSafe);
+          }
+          return;
+        }
+        setFolderFilesByKey((prev) => ({ ...prev, [key]: check.files! }));
+        return;
+      }
       const rawName = (check.fileName || fallbackTitle || 'software-download.zip')
         .replace(/[\\/:*?"<>|\r\n\t\0]/g, '_')
         .trim()
         .slice(0, 120);
       const finalHref = rawName ? `${safeUrl}/${encodeURIComponent(rawName)}` : safeUrl;
-      const link = document.createElement('a');
-      link.href = finalHref;
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      triggerBrowserFileDownload(finalHref);
     } catch {
       setDownloadErrors((prev) => ({
         ...prev,
@@ -510,6 +566,45 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                       </>
                     )}
                   </button>
+                )}
+                {folderFilesByKey.verify && folderFilesByKey.verify.length > 0 && (
+                  <div className="w-full space-y-1.5 rounded-lg border border-emerald-200 bg-white/80 p-2 dark:border-emerald-800/50 dark:bg-slate-900/70">
+                    <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                      মোট {folderFilesByKey.verify.length}টি ফাইল রয়েছে — একে একে ডাউনলোড করুন:
+                    </div>
+                    {folderFilesByKey.verify.map((part, idx) => {
+                      const partKey = `verify:${idx}`;
+                      return (
+                        <div key={partKey} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800/80">
+                            <span className="truncate text-[11px] font-medium text-slate-800 dark:text-slate-100">
+                              {idx + 1}. {part.fileName}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={downloadingKey === partKey}
+                              onClick={() =>
+                                void handleStartPartDownload(part.downloadUrl, part.fileName, partKey)
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              {downloadingKey === partKey ? (
+                                <RefreshCw className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Download className="h-3 w-3" />
+                              )}
+                              <span>ডাউনলোড</span>
+                            </button>
+                          </div>
+                          {downloadErrors[partKey] && (
+                            <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
+                              {downloadErrors[partKey]}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
                 {downloadErrors.verify && (
                   <div className="w-full rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200">
@@ -764,6 +859,52 @@ export function CapabilitiesModal({ open, onClose, currentUser }: CapabilitiesMo
                                   </>
                                 )}
                               </button>
+                              {folderFilesByKey[item.id] && folderFilesByKey[item.id].length > 0 && (
+                                <div className="space-y-1 rounded-lg border border-emerald-200/90 bg-emerald-50/70 p-2 dark:border-emerald-800/50 dark:bg-emerald-950/25">
+                                  <div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                    মোট {folderFilesByKey[item.id].length}টি পার্ট — প্রতিটি ডাউনলোড করুন:
+                                  </div>
+                                  {folderFilesByKey[item.id].map((part, idx) => {
+                                    const partKey = `${item.id}:part:${idx}`;
+                                    return (
+                                      <div key={partKey} className="space-y-1">
+                                        <div className="flex items-center justify-between gap-1.5 rounded-md border border-slate-200/90 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+                                          <span
+                                            title={part.fileName}
+                                            className="truncate text-[10px] font-medium text-slate-800 dark:text-slate-100"
+                                          >
+                                            {idx + 1}. {part.fileName}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            disabled={downloadingKey === partKey}
+                                            onClick={() =>
+                                              void handleStartPartDownload(
+                                                part.downloadUrl,
+                                                part.fileName,
+                                                partKey
+                                              )
+                                            }
+                                            className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                          >
+                                            {downloadingKey === partKey ? (
+                                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                                            ) : (
+                                              <Download className="h-2.5 w-2.5" />
+                                            )}
+                                            <span>ডাউনলোড</span>
+                                          </button>
+                                        </div>
+                                        {downloadErrors[partKey] && (
+                                          <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
+                                            {downloadErrors[partKey]}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
                               {downloadErrors[item.id] && (
                                 <div
                                   role="alert"

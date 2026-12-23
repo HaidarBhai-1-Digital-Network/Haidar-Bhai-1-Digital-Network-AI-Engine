@@ -79,14 +79,28 @@ export async function assertSafeDownloadUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-export function isGoogleDriveFolderUrl(rawUrl: string): boolean {
+export function extractGoogleDriveFolderId(rawUrl: string): string | null {
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
     if (host !== 'drive.google.com' && host !== 'docs.google.com') {
-      return false;
+      return null;
     }
-    return /\/(?:drive\/(?:u\/\d+\/)?)?folders\/[a-zA-Z0-9_-]+/i.test(u.pathname);
+    const match = u.pathname.match(/\/(?:drive\/(?:u\/\d+\/)?)?folders\/([a-zA-Z0-9_-]{10,})/i);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isGoogleDriveFolderUrl(rawUrl: string): boolean {
+  return Boolean(extractGoogleDriveFolderId(rawUrl));
+}
+
+export function isMegaUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === 'mega.nz' || host.endsWith('.mega.nz') || host === 'mega.co.nz';
   } catch {
     return false;
   }
@@ -122,9 +136,14 @@ export function normalizeDirectDownloadUrl(rawUrl: string): {
   gdriveId?: string;
 } {
   const trimmed = rawUrl.trim();
+  if (isMegaUrl(trimmed)) {
+    throw new Error(
+      'MEGA লিংক ব্রাউজারে এনক্রিপ্টেড (#key) থাকে বলে ওয়েবসাইটের নিরাপদ ডাউনলোড প্রক্সি দিয়ে সরাসরি স্ট্রিম করা যায় না। অনুগ্রহ করে ফাইল বা ফোল্ডারটি Google Drive (ফোল্ডারও সমর্থিত!), Dropbox, OneDrive, MediaFire বা GitHub Releases-এ রেখে লিংক যুক্ত করুন।'
+    );
+  }
   if (isGoogleDriveFolderUrl(trimmed)) {
     throw new Error(
-      'এটি একটি Google Drive ফোল্ডারের লিংক। ফোল্ডার সরাসরি ডাউনলোড করা যায় না—অনুগ্রহ করে পুরো ফোল্ডারটি ZIP করে Google Drive-এ আপলোড করুন এবং সেই একক ফাইলের লিংক ("Anyone with the link" → "Viewer") ব্যবহার করুন।'
+      'Google Drive ফোল্ডারটি সরাসরি একটি সিঙ্গেল স্ট্রিম হিসেবে খোলা যায় না—ফোল্ডারের ফাইল তালিকা স্বয়ংক্রিয়ভাবে যাচাই করুন।'
     );
   }
   const gdriveId = extractGoogleDriveFileId(trimmed);
@@ -538,20 +557,205 @@ export async function resolveUpstreamFileStream(
   };
 }
 
+export interface DriveFolderFileEntry {
+  id: string;
+  name: string;
+}
+
+const FOLDER_CACHE_TTL_MS = 5 * 60 * 1000;
+const FOLDER_CACHE_MAX_SIZE = 100;
+const gdriveFolderCache = new Map<string, { expiresAt: number; files: DriveFolderFileEntry[] }>();
+
+export function parseGoogleDriveFolderHtml(
+  html: string
+): Array<{ id: string; name: string; isFolder: boolean }> {
+  const results: Array<{ id: string; name: string; isFolder: boolean }> = [];
+  const seen = new Set<string>();
+
+  // Primary parser: embeddedfolderview flip-entry blocks
+  const entryRegex =
+    /<div\b[^>]*class="[^"]*flip-entry[^"]*"[^>]*id="entry-([a-zA-Z0-9_-]{10,})"[^>]*>([\s\S]*?)(?=<div\b[^>]*class="[^"]*flip-entry[^"]*"[^>]*id="entry-|<\/body>|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = entryRegex.exec(html))) {
+    const id = match[1];
+    const block = match[2] || '';
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const hrefMatch = block.match(/href\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const href = decodeHtmlEntities(hrefMatch?.[1] ?? hrefMatch?.[2] ?? '');
+    const isFolder = /\/folders\//i.test(href);
+
+    const titleMatch = block.match(/class="[^"]*flip-entry-title[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const rawTitle = (titleMatch?.[1] || '').replace(/<[^>]+>/g, '').trim();
+    const name = decodeHtmlEntities(rawTitle) || (isFolder ? 'Folder' : `file-${id.slice(0, 6)}.zip`);
+    results.push({ id, name, isFolder });
+  }
+
+  // Fallback parser: direct file/folder anchor links if Google alters wrapper classes
+  if (results.length === 0) {
+    const linkRegex =
+      /href\s*=\s*(?:"(https:\/\/drive\.google\.com\/(?:file\/d|drive\/(?:u\/\d+\/)?folders)\/([a-zA-Z0-9_-]{10,})[^"]*)"|'(https:\/\/drive\.google\.com\/(?:file\/d|drive\/(?:u\/\d+\/)?folders)\/([a-zA-Z0-9_-]{10,})[^']*)')[^>]*>([\s\S]*?)<\/a>/gi;
+    while ((match = linkRegex.exec(html))) {
+      const href = match[1] ?? match[3] ?? '';
+      const id = match[2] ?? match[4] ?? '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const isFolder = /\/folders\//i.test(href);
+      const innerText = (match[5] || '').replace(/<[^>]+>/g, '').trim();
+      const name =
+        decodeHtmlEntities(innerText) || (isFolder ? 'Folder' : `file-${id.slice(0, 6)}.zip`);
+      results.push({ id, name, isFolder });
+    }
+  }
+
+  return results;
+}
+
+export async function listGoogleDriveFolderFiles(
+  rawFolderUrl: string,
+  options: { bypassCache?: boolean } = {}
+): Promise<DriveFolderFileEntry[]> {
+  const rootFolderId = extractGoogleDriveFolderId(rawFolderUrl);
+  if (!rootFolderId) {
+    throw new Error('অবৈধ Google Drive ফোল্ডার লিংক।');
+  }
+
+  const now = Date.now();
+  if (!options.bypassCache) {
+    const cached = gdriveFolderCache.get(rootFolderId);
+    if (cached && cached.expiresAt > now) {
+      return cached.files;
+    }
+  }
+
+  const collected: DriveFolderFileEntry[] = [];
+  const visitedFolders = new Set<string>();
+  const MAX_FILES = 25;
+  const MAX_DEPTH = 2;
+
+  const crawlFolder = async (folderId: string, prefix: string, depth: number): Promise<void> => {
+    if (visitedFolders.has(folderId) || depth > MAX_DEPTH || collected.length >= MAX_FILES) {
+      return;
+    }
+    visitedFolders.add(folderId);
+
+    const viewUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+    const { response, finalUrl } = await fetchWithSafeRedirects(viewUrl);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 404) {
+        throw new Error(
+          'Google Drive ফোল্ডারটি পাওয়া যায়নি অথবা মুছে ফেলা হয়েছে। অনুগ্রহ করে সঠিক ফোল্ডার লিংক দিন।'
+        );
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(
+          'Google Drive ফোল্ডারটি প্রাইভেট/সীমাবদ্ধ রয়েছে। Share সেটিংসে "Anyone with the link" → "Viewer" চালু করুন।'
+        );
+      }
+      throw new Error(
+        `Google Drive ফোল্ডারের ফাইল তালিকা পড়া যায়নি (Status: ${response.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`
+      );
+    }
+
+    const html = await response.text();
+    if (isGoogleDriveNotFoundHtml(html)) {
+      throw new Error(
+        'Google Drive ফোল্ডারটি পাওয়া যায়নি অথবা মুছে ফেলা হয়েছে। অনুগ্রহ করে সঠিক ফোল্ডার লিংক দিন।'
+      );
+    }
+    if (isGoogleDriveRestrictedHtml(html, finalUrl)) {
+      throw new Error(
+        'Google Drive ফোল্ডারটি প্রাইভেট/রেস্ট্রিক্টেড রয়েছে। Share সেটিংসে "Anyone with the link" → "Viewer" চালু করুন।'
+      );
+    }
+
+    const entries = parseGoogleDriveFolderHtml(html);
+    for (const entry of entries) {
+      if (collected.length >= MAX_FILES) break;
+      if (entry.isFolder) {
+        if (depth < MAX_DEPTH) {
+          const nextPrefix = prefix ? `${prefix} - ${entry.name}` : entry.name;
+          await crawlFolder(entry.id, nextPrefix, depth + 1);
+        }
+      } else {
+        const displayName = prefix ? `${prefix} - ${entry.name}` : entry.name;
+        collected.push({
+          id: entry.id,
+          name: sanitizeFileName(displayName, 'software-part.zip'),
+        });
+      }
+    }
+  };
+
+  await crawlFolder(rootFolderId, '', 0);
+
+  if (collected.length === 0) {
+    throw new Error(
+      'এই Google Drive ফোল্ডারটি খালি অথবা ফোল্ডারের ফাইলগুলো উন্মুক্ত নেই। অনুগ্রহ করে ফোল্ডারে ফাইল আপলোড করে Share → "Anyone with the link" → "Viewer" নিশ্চিত করুন।'
+    );
+  }
+
+  // Sort naturally so Part 1 comes before Part 2, Part 10 after Part 9
+  collected.sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+  );
+
+  if (gdriveFolderCache.size >= FOLDER_CACHE_MAX_SIZE) {
+    const oldestKey = gdriveFolderCache.keys().next().value;
+    if (oldestKey) gdriveFolderCache.delete(oldestKey);
+  }
+  gdriveFolderCache.set(rootFolderId, {
+    expiresAt: now + FOLDER_CACHE_TTL_MS,
+    files: collected,
+  });
+
+  return collected;
+}
+
 export async function probeUpstreamDownload(
   rawSourceUrl: string,
-  fallbackTitle: string
-): Promise<{
-  ok: true;
-  provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
-  fileName: string;
-  contentType: string;
-  contentLength: string | null;
-}> {
+  fallbackTitle: string,
+  options: { bypassCache?: boolean } = {}
+): Promise<
+  | {
+      ok: true;
+      isFolder: true;
+      provider: 'gdrive';
+      fileName: string;
+      contentType: string;
+      contentLength: null;
+      files: DriveFolderFileEntry[];
+    }
+  | {
+      ok: true;
+      isFolder: false;
+      provider: 'gdrive' | 'dropbox' | 'onedrive' | 'mediafire' | 'direct';
+      fileName: string;
+      contentType: string;
+      contentLength: string | null;
+    }
+> {
+  if (isGoogleDriveFolderUrl(rawSourceUrl)) {
+    const files = await listGoogleDriveFolderFiles(rawSourceUrl, {
+      bypassCache: options.bypassCache,
+    });
+    return {
+      ok: true,
+      isFolder: true,
+      provider: 'gdrive',
+      fileName: sanitizeFileName(fallbackTitle, 'software-pack'),
+      contentType: 'application/x-folder',
+      contentLength: null,
+      files,
+    };
+  }
   const resolved = await resolveUpstreamFileStream(rawSourceUrl, fallbackTitle);
   await resolved.response.body?.cancel().catch(() => undefined);
   return {
     ok: true,
+    isFolder: false,
     provider: resolved.provider,
     fileName: resolved.fileName,
     contentType: resolved.contentType,
@@ -620,6 +824,58 @@ export function formatStudentDownloadError(err: unknown): string {
     return 'ডাউনলোড সার্ভারে সংযোগ পেতে একটু বেশি সময় লাগছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
   }
   return 'ফাইলটি বর্তমানে প্রস্তুত করা হচ্ছে অথবা সাময়িকভাবে ডাউনলোড করা যাচ্ছে না। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন অথবা প্রয়োজনে আমাদের সাপোর্টে যোগাযোগ করুন।';
+}
+
+export function renderFolderFilesHtml(
+  title: string,
+  files: Array<{ fileName: string; downloadUrl: string }>
+): string {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const rows = files
+    .map(
+      (f, idx) => `
+      <a class="file-row" href="${esc(f.downloadUrl)}">
+        <span class="idx">${idx + 1}</span>
+        <span class="fname">${esc(f.fileName)}</span>
+        <span class="btn">ডাউনলোড</span>
+      </a>`
+    )
+    .join('');
+  return `<!doctype html>
+<html lang="bn" translate="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="google" content="notranslate" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${esc(title)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b0f17; color: #f1f5f9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
+    .card { width: 100%; max-width: 520px; background: #111827; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+    h1 { font-size: 18px; margin: 0 0 6px; color: #5eead4; }
+    p { font-size: 13px; color: #94a3b8; margin: 0 0 18px; }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .file-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #0f172a; border: 1px solid #1e293b; color: #f8fafc; text-decoration: none; transition: border-color .15s; }
+    .file-row:hover { border-color: #14b8a6; }
+    .idx { width: 24px; height: 24px; border-radius: 8px; background: rgba(20,184,166,.15); color: #5eead4; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .fname { flex: 1; font-size: 13px; font-weight: 600; word-break: break-word; }
+    .btn { background: #0f766e; color: #fff; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 8px; flex-shrink: 0; }
+    .back { display: inline-block; margin-top: 18px; color: #94a3b8; font-size: 12px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${esc(title)}</h1>
+    <p>এই প্যাকেজে মোট ${files.length}টি ফাইল রয়েছে। প্রতিটি ফাইলে ক্লিক করে নিরাপদে ডাউনলোড করুন।</p>
+    <div class="list">${rows}</div>
+    <a class="back" href="/">← ড্যাশবোর্ডে ফিরে যান</a>
+  </div>
+</body>
+</html>`;
 }
 
 export function renderDownloadErrorHtml(title: string, message: string): string {

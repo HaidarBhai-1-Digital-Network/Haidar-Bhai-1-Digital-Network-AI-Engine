@@ -995,6 +995,19 @@ export function SoftwareStoreAdminTab({
                               title: draft.title.trim() || undefined,
                             })
                             .then((res) => {
+                              if (res.isFolder) {
+                                const fileList = res.files || [];
+                                const previewNames = fileList
+                                  .slice(0, 5)
+                                  .map((f) => f.name)
+                                  .join(', ');
+                                const suffix = fileList.length > 5 ? ` … (+${fileList.length - 5}টি আরও)` : '';
+                                setDownloadLinkCheck({
+                                  type: 'success',
+                                  text: `লিংক সক্রিয় আছে (Google Drive Folder) · মোট ${fileList.length}টি ফাইল পাওয়া গেছে: ${previewNames}${suffix}`,
+                                });
+                                return;
+                              }
                               const bytes = res.contentLength ? Number(res.contentLength) : NaN;
                               const sizeLabel =
                                 Number.isFinite(bytes) && bytes > 0
@@ -1066,7 +1079,7 @@ export function SoftwareStoreAdminTab({
                   </div>
                 )}
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  ক্রেতা কখনো এই মূল লিংকটি দেখতে পাবে না। Google Drive ব্যবহার করলে ফাইলটি ZIP করে একক ফাইল হিসেবে আপলোড করুন এবং Share → &ldquo;Anyone with the link&rdquo; → &ldquo;Viewer&rdquo; চালু করে <strong>লিংক যাচাই</strong> বাটনে ক্লিক করুন।
+                  ক্রেতা কখনো এই মূল লিংক বা ফাইল হোস্টিংয়ের নাম দেখতে পাবে না। <strong>Google Drive-এর একক ফাইল এবং একাধিক ZIP রাখা ফোল্ডার</strong>—দুটোই সমর্থিত (Share → &ldquo;Anyone with the link&rdquo; → &ldquo;Viewer&rdquo;)। বড় সফটওয়্যার ২-৩টি ZIP করে ফোল্ডারে রাখলে ক্রেতা একে একে প্রতিটি পার্ট আমাদের ওয়েবসাইট থেকেই নিরাপদে ডাউনলোড করতে পারবে। (বি.দ্র.: MEGA লিংক ব্রাউজারে এনক্রিপ্টেড থাকে বলে সরাসরি স্ট্রিম হয় না।)
                 </p>
               </div>
             </div>
