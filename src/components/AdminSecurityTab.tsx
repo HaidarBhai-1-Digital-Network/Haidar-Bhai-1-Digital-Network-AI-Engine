@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { copyWithToast } from '../lib/toast';
 import type { AdminSecurityStatus, EmailDeliveryMode, User } from '../types';
+import { CloudBackupCard } from './CloudBackupCard';
 
 interface AdminSecurityTabProps {
   currentUser: User;
@@ -324,6 +325,10 @@ export function AdminSecurityTab({
             </p>
           </div>
         </div>
+      )}
+
+      {isSuperAdmin && (
+        <CloudBackupCard onNotice={onNotice} onError={onError} />
       )}
 
       {/* Super Admin Gmail / Email OTP Configuration Card */}

@@ -790,3 +790,18 @@ export interface AdminSecurityStatus {
     updatedBy: string | null;
   };
 }
+
+export interface CloudPersistenceStatus {
+  enabled: boolean;
+  providerLabel: string;
+  restoredOnBoot: boolean;
+  hadCloudSnapshot: boolean;
+  lastSyncedAt: string | null;
+  lastBytes: number | null;
+  sha256Short: string | null;
+  lastError: string | null;
+  syncInProgress: boolean;
+  hasCustomDataDir: boolean;
+  hasFixedSessionSecret: boolean;
+  hasFixedEncryptionSecret: boolean;
+}

@@ -14,6 +14,14 @@ import {
 } from './server/ai/provider.ts';
 import { checkpointDatabase, storage, toPublicUser } from './server/db.ts';
 import {
+  exportFullBackupJson,
+  flushCloudSyncNow,
+  getCloudPersistenceStatus,
+  importFullBackupJson,
+  scheduleCloudSync,
+  syncDatabaseToCloudNow,
+} from './server/services/cloudPersistence.ts';
+import {
   attachLiveSupportWebSocketServer,
   broadcastCatalogUpdated,
   broadcastPendingRequestsUpdated,
@@ -278,6 +286,27 @@ async function startServer() {
     next();
   });
   app.use(attachIdentity);
+
+  // Schedule debounced cloud backup after any successful mutating API request (no-op if DATABASE_URL unset)
+  app.use((req, res, next) => {
+    const method = req.method;
+    if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+      const reqPath = req.path || '';
+      const skipSync =
+        reqPath.startsWith('/api/admin/cloud-storage/') ||
+        reqPath === '/api/admin/software-store/test-download-link' ||
+        reqPath === '/api/voice/transcribe' ||
+        reqPath.startsWith('/api/software-store/download/');
+      if (reqPath.startsWith('/api/') && !skipSync) {
+        res.on('finish', () => {
+          if (res.statusCode < 400) {
+            scheduleCloudSync(`${method} ${reqPath}`);
+          }
+        });
+      }
+    }
+    next();
+  });
 
   const chatLimiter = createRateLimiter('chat', () => storage.getSystemSettings().maxRequestsPerMinute);
   const authLimiter = createRateLimiter('auth', () => 20);
@@ -3551,6 +3580,71 @@ async function startServer() {
     });
   });
 
+  // Super Admin Cloud Persistence & Full Backup / Restore
+  app.get('/api/admin/cloud-storage/status', requireAdmin, (_req, res) => {
+    res.json(getCloudPersistenceStatus());
+  });
+
+  app.post('/api/admin/cloud-storage/sync-now', requireAdmin, async (_req, res) => {
+    const statusBefore = getCloudPersistenceStatus();
+    if (!statusBefore.enabled) {
+      res.status(400).json({
+        error:
+          'ক্লাউড ডাটাবেজ এখনো যুক্ত করা হয়নি। Render-এর Environment সেকশনে DATABASE_URL যোগ করে রিস্টোর/রিডিপ্লয় করুন।',
+      });
+      return;
+    }
+    const ok = await syncDatabaseToCloudNow('manual-admin-sync', { force: true });
+    const status = getCloudPersistenceStatus();
+    if (!ok) {
+      res.status(502).json({
+        error: status.lastError
+          ? `ক্লাউড সিঙ্ক ব্যর্থ হয়েছে: ${status.lastError}`
+          : 'ক্লাউড সিঙ্ক করা যায়নি। DATABASE_URL ঠিক আছে কিনা যাচাই করুন।',
+        status,
+      });
+      return;
+    }
+    res.json({ ok: true, status });
+  });
+
+  app.get('/api/admin/backup/export', requireAdmin, (_req, res) => {
+    const backup = exportFullBackupJson();
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const filename = `hb1-backup-${dateStamp}.json`;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify(backup, null, 2));
+  });
+
+  app.post('/api/admin/backup/import', requireAdmin, async (req, res) => {
+    try {
+      const result = importFullBackupJson(req.body);
+      broadcastCatalogUpdated('courses');
+      broadcastCatalogUpdated('software');
+      broadcastCatalogUpdated('knowledge');
+      broadcastCatalogUpdated('company_profile');
+      broadcastCatalogUpdated('software_store');
+      broadcastCatalogUpdated('paid_verification');
+
+      const cloud = getCloudPersistenceStatus();
+      let cloudSynced = false;
+      if (cloud.enabled) {
+        cloudSynced = await syncDatabaseToCloudNow('backup-import', { force: true });
+      }
+      res.json({
+        ok: true,
+        ...result,
+        cloudSynced,
+        cloudStatus: getCloudPersistenceStatus(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ব্যাকআপ ফাইল রিস্টোর করা যায়নি।';
+      res.status(400).json({ error: msg });
+    }
+  });
+
   app.put('/api/admin/email-settings', requireAdmin, authLimiter, (req, res) => {
     const actor = req.identity!.user!;
     const rawMode = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'none';
@@ -5225,17 +5319,24 @@ async function startServer() {
     });
   }
 
+  let shuttingDown = false;
   const shutdownGracefully = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`[Server] Received ${signal}, shutting down cleanly...`);
     checkpointDatabase();
-    httpServer.close(() => {
+    const forceExitTimer = setTimeout(() => {
       checkpointDatabase();
       process.exit(0);
+    }, 6000);
+    forceExitTimer.unref();
+
+    void flushCloudSyncNow(`shutdown:${signal}`, 4000).finally(() => {
+      httpServer.close(() => {
+        checkpointDatabase();
+        process.exit(0);
+      });
     });
-    setTimeout(() => {
-      checkpointDatabase();
-      process.exit(0);
-    }, 5000).unref();
   };
 
   process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
@@ -5245,6 +5346,10 @@ async function startServer() {
     console.log(`Haidar Bhai 1 Digital Network AI Engine listening on http://localhost:${PORT}`);
     prewarmWelcomeVoiceWav();
     scheduleInitialWebsiteSync();
+    const cloudStatus = getCloudPersistenceStatus();
+    if (cloudStatus.enabled && !cloudStatus.hadCloudSnapshot) {
+      void syncDatabaseToCloudNow('initial-boot-upload', { force: true });
+    }
   });
 }
 

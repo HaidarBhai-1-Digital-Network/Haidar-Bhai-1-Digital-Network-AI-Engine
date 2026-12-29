@@ -1,9 +1,10 @@
+import { resolveDataDir } from './cloudBoot.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const ENCRYPTED_PREFIX = 'enc:v1:';
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = resolveDataDir();
 
 function resolveMasterVaultKey(): Buffer {
   let rawSecret = '';

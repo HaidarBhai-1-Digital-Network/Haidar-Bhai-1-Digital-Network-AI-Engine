@@ -6,6 +6,7 @@ import type {
   ApiKeyPoolSummary,
   ApiKeyProvider,
   CapabilityModule,
+  CloudPersistenceStatus,
   CompanyProfile,
   Conversation,
   CourseRecord,
@@ -420,6 +421,51 @@ export const api = {
     }>('/api/admin/recovery-code', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  getCloudStorageStatus() {
+    return requestJson<CloudPersistenceStatus>('/api/admin/cloud-storage/status');
+  },
+
+  syncCloudStorageNow() {
+    return requestJson<{ ok: boolean; status: CloudPersistenceStatus }>(
+      '/api/admin/cloud-storage/sync-now',
+      { method: 'POST' }
+    );
+  },
+
+  async downloadFullBackup(): Promise<{ filename: string; blob: Blob }> {
+    const res = await fetch('/api/admin/backup/export', {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildAuthHeaders(),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new ApiError(
+        errData.error || 'ব্যাকআপ ডাউনলোড করা যায়নি।',
+        res.status,
+        errData
+      );
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/i.exec(disposition);
+    const filename = match?.[1] || `hb1-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const blob = await res.blob();
+    return { filename, blob };
+  },
+
+  importFullBackup(backupJson: unknown) {
+    return requestJson<{
+      ok: boolean;
+      importedCounts: Record<string, number>;
+      totalRows: number;
+      cloudSynced: boolean;
+      cloudStatus: CloudPersistenceStatus;
+    }>('/api/admin/backup/import', {
+      method: 'POST',
+      body: JSON.stringify(backupJson),
     });
   },
 

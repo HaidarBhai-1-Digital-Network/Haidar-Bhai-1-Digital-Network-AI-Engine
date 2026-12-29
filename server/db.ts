@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './cloudBoot.ts';
 import { decryptSecret, encryptSecret, isEncryptedSecret } from './cryptoVault.ts';
 import type {
   ApiKeyPoolSnapshot,
@@ -58,10 +59,7 @@ import type {
   VoiceLanguagePreference,
 } from './types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+const DATA_DIR = resolveDataDir();
 
 const DB_PATH = path.join(DATA_DIR, 'app.db');
 const db = new Database(DB_PATH);
@@ -435,6 +433,14 @@ function invalidateCoursesCache() {
 
 function invalidateResourcesCache() {
   cachedApprovedResources = null;
+}
+
+export function invalidateAllCaches() {
+  invalidateSettingsCache();
+  invalidateKnowledgeCache();
+  invalidateCompanyProfileCache();
+  invalidateCoursesCache();
+  invalidateResourcesCache();
 }
 
 function initSchema() {
